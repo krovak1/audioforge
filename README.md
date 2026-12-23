@@ -17,6 +17,6 @@ Music and internet radio player for Linux and Windows 10/11 – a modern take on
 
 Packages for Fedora, Debian/Ubuntu, Arch and Windows are in [Releases](https://github.com/krovak1/audioforge/releases).
 
-Last.fm needs a free application key: enter it in the app or in `audioforge_app/config.py` before building.
+Last.fm scrobbling is optional and needs an application key, which Last.fm issues only to Last.fm Pro subscribers. Enter it in the app or in `audioforge_app/config.py` before building.
 
 Record radio for personal use only. License: GPL-3.0-or-later.

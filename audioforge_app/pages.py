@@ -796,8 +796,8 @@ class LastfmPage(Page):
         k.setContentsMargins(20, 16, 20, 16)
         k.setSpacing(9)
         k.addWidget(label(_("Klíč aplikace"), "H2"))
-        k.addWidget(label(_("Last.fm chce, aby se každá aplikace jednou zdarma zaregistrovala. Vyplňte jen název "
-                            "AudioForge, zbytek nechte prázdný, a sem zkopírujte API key a Shared secret."), "Muted", True))
+        k.addWidget(label(_("Last.fm vydává nové klíče jen předplatitelům Last.fm Pro. Máte-li klíč, zkopírujte sem API key "
+                            "a Shared secret. Bez něj funguje vše kromě zápisu poslechu a srdíček."), "Muted", True))
         self.key, self.sec = QLineEdit(), QLineEdit()
         self.key.setPlaceholderText("API key")
         self.sec.setPlaceholderText("Shared secret")

@@ -33,7 +33,7 @@ Balíčky jsou v [Releases](https://github.com/krovak1/audioforge/releases).
 
 ## Last.fm
 
-Last.fm vyžaduje klíč aplikace (zdarma na <https://www.last.fm/api/account/create>). Buď ho vyplňte v aplikaci, nebo před sestavením do `audioforge_app/config.py`, a uživatelé se pak jen přihlásí.
+Zápis poslechu a srdíčka potřebují klíč aplikace, který Last.fm [vydává](https://www.last.fm/api/account/create) jen předplatitelům Last.fm Pro. Bez něj funguje všechno ostatní. Klíč buď vyplňte v aplikaci, nebo před sestavením do `audioforge_app/config.py`, a uživatelé se pak jen přihlásí.
 
 ## SoundCloud
 

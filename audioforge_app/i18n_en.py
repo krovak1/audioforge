@@ -62,7 +62,7 @@ EN = {
     'Knihovna': 'Library',
     'Knihovna je aktuální, nových nebo změněných: {n}': 'Library is up to date, new or changed: {n}',
     'Kruh': 'Circle',
-    'Last.fm chce, aby se každá aplikace jednou zdarma zaregistrovala. Vyplňte jen název AudioForge, zbytek nechte prázdný, a sem zkopírujte API key a Shared secret.': 'Last.fm wants every application to be registered once, for free. Fill in just the name AudioForge, leave the rest empty, and copy the API key and Shared secret here.',
+    'Last.fm vydává nové klíče jen předplatitelům Last.fm Pro. Máte-li klíč, zkopírujte sem API key a Shared secret. Bez něj funguje vše kromě zápisu poslechu a srdíček.': 'Last.fm issues new keys only to Last.fm Pro subscribers. If you have a key, copy the API key and Shared secret here. Without it everything works except scrobbling and loving tracks.',
     'Last.fm odmítl klíč aplikace, zkontrolujte ho.': 'Last.fm rejected the application key, please check it.',
     'Mezerník': 'Space',
     'Mezi skladbami': 'Between tracks',
