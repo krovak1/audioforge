@@ -19,7 +19,8 @@ FONT.update({c: (1, i) for i, c in enumerate("0123456789….:()-'!_+\\/[]^&%,=$#
 FONT.update({"å": (2, 0), "ö": (2, 1), "ä": (2, 2), "?": (2, 3), "*": (2, 4)})
 ALT = {"–": "-", "—": "-", "’": "'", "`": "'", "„": '"', "“": '"', "”": '"', "{": "(", "}": ")", "<": "(", ">": ")",
        ";": ":", "|": "/", "~": "-", "ł": "l", "ø": "o", "đ": "d", "ß": "s"}
-W, PLH = 275, 174
+W = 275             # šířka hlavního panelu a ekvalizéru; playlist jde roztáhnout
+PLH_MIN = 117       # pět řádků; výška je vždy 62 + 11 × počet řádků
 
 
 def plain(s):
@@ -44,7 +45,9 @@ class ClassicWindow(QWidget):
         super().__init__(None, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
         self.pl, self.s = player, None
         self.setWindowTitle("AudioForge")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)     # vedle širšího playlistu je vidět plocha
         self.setAcceptDrops(True)
+        self.plw, self.plh, self.grab_at = W, 174, QPoint()
         self.setMouseTracking(True)
         self.press, self.drag, self.dragv = None, None, 0.0
         self.scroll, self.sel, self.top = 0.0, None, 0
@@ -63,13 +66,20 @@ class ClassicWindow(QWidget):
     def relayout(self):
         self.eq_y = 116 if store.get("classic_eq") else None
         self.pl_y = 116 + (116 if store.get("classic_eq") else 0) if store.get("classic_pl") else None
-        self.h1 = 116 + (116 if self.eq_y else 0) + (PLH if self.pl_y else 0)
         k = self.scale()
-        self.setFixedSize(W * k, self.h1 * k)
-        if self.s and self.s.region:
-            r = self.s.region
-            if self.h1 > 116:
-                r = r.united(QRegion(0, 116, W, self.h1 - 116))
+        a = self.screen().availableGeometry()
+        top = 116 + (116 if self.eq_y else 0)
+        self.plw = max(W, min(int(store.get("classic_plw")), a.width() // k))
+        self.plh = max(PLH_MIN, min(int(store.get("classic_plh")), a.height() // k - top))
+        self.h1 = top + (self.plh if self.pl_y else 0)
+        self.w1 = self.plw if self.pl_y else W
+        self.setFixedSize(self.w1 * k, self.h1 * k)
+        if self.s and (self.s.region or self.w1 > W):
+            r = self.s.region or QRegion(0, 0, W, 116)
+            if self.eq_y:
+                r = r.united(QRegion(0, self.eq_y, W, 116))
+            if self.pl_y:
+                r = r.united(QRegion(0, self.pl_y, self.plw, self.plh))
             self.setMask(QTransform.fromScale(k, k).map(r))
         else:
             self.clearMask()
@@ -88,10 +98,12 @@ class ClassicWindow(QWidget):
                   "presets": (217, y + 18, 44, 12), "eq0": (21, y + 38, 14, 63)}
             z |= {f"eq{i + 1}": (78 + 18 * i, y + 38, 14, 63) for i in range(10)}
         if self.pl_y:
-            y = self.pl_y
-            z |= {"plclose": (W - 11, y + 3, 9, 9), "pladd": (11, y + PLH - 30, 25, 18), "plrem": (40, y + PLH - 30, 25, 18),
+            y, W_, PLH = self.pl_y, self.plw, self.plh
+            z |= {"plsize": (W_ - 16, y + PLH - 16, 16, 16), "plbottom": (0, y + PLH - 6, W_ - 16, 6),
+                  "plright": (W_ - 5, y + 20, 5, PLH - 36), "plclose": (W_ - 11, y + 3, 9, 9),
+                  "pladd": (11, y + PLH - 30, 25, 18), "plrem": (40, y + PLH - 30, 25, 18),
                   "pllist": (69, y + PLH - 30, 25, 18), "plmenu": (98, y + PLH - 30, 25, 18),
-                  "plscroll": (W - 15, y + 20, 8, PLH - 58), "list": (12, y + 20, W - 31, PLH - 58)}
+                  "plscroll": (W_ - 15, y + 20, 8, PLH - 58), "list": (12, y + 20, W_ - 31, PLH - 58)}
         return {k: QRect(*v) for k, v in z.items()}
 
     def hit(self, p):
@@ -101,7 +113,8 @@ class ClassicWindow(QWidget):
             "eject": "Otevřít soubory", "shuffle": "Náhodně", "repeat": "Opakovat", "eq": "Ekvalizér", "pl": "Playlist",
             "menu": "Nabídka", "min": "Minimalizovat", "big": "Velikost okna", "close": "Zpět do moderního okna",
             "vis": "Přepnout vizualizaci", "dj": "Auto DJ", "presets": "Předvolby", "logo": "Zpět do moderního okna",
-            "pladd": "Přidat soubory", "plrem": "Odebrat", "pllist": "Nabídka", "plmenu": "Nabídka"}
+            "pladd": "Přidat soubory", "plrem": "Odebrat", "pllist": "Nabídka", "plmenu": "Nabídka", "plsize": "Velikost playlistu", "plbottom": "Velikost playlistu",
+            "plright": "Velikost playlistu"}
 
     # --- myš ---
     def _pt(self, e):
@@ -122,6 +135,10 @@ class ClassicWindow(QWidget):
             self.menuAt.emit(e.globalPosition().toPoint())
             return
         self.press = h = self.hit(p)
+        if h in self.SIZERS:
+            self.drag = h
+            self.grab_at = QPoint(self.plw - p.x(), self.h1 - p.y())
+            return
         if h in ("seek", "vol", "bal", "plscroll") or h and h[:2] == "eq" and h[2:].isdigit():
             self.drag = h
             self._drag(p)
@@ -132,9 +149,22 @@ class ClassicWindow(QWidget):
             self.windowHandle().startSystemMove()
         self.update()
 
+    SIZERS = {"plsize": Qt.CursorShape.SizeFDiagCursor, "plbottom": Qt.CursorShape.SizeVerCursor,
+              "plright": Qt.CursorShape.SizeHorCursor}
+
     def mouseMoveEvent(self, e):
         if self.drag:
             self._drag(self._pt(e))
+        else:
+            self.setCursor(self.SIZERS.get(self.hit(self._pt(e)), Qt.CursorShape.ArrowCursor))
+
+    def resize_list(self, w, h):
+        """Výška po celých řádcích seznamu."""
+        h = max(PLH_MIN, 62 + round((h - 62) / 11) * 11)
+        if (w, h) != (self.plw, self.plh):
+            store.put("classic_plw", w, False)
+            store.put("classic_plh", h, False)
+            self.relayout()
 
     def mouseReleaseEvent(self, e):
         h, self.press = self.press, None
@@ -143,6 +173,9 @@ class ClassicWindow(QWidget):
                 self.pl.seek(self.dragv * self.pl.current.duration)
             if self.drag.startswith("eq"):
                 store.save()
+            if self.drag in self.SIZERS:        # uloží se velikost, která se vešla na obrazovku
+                store.put("classic_plw", self.plw, False)
+                store.put("classic_plh", self.plh)
             self.drag = None
         elif h and h == self.hit(self._pt(e)):
             self.act(h)
@@ -167,6 +200,10 @@ class ClassicWindow(QWidget):
 
     def _drag(self, p):
         h = self.drag
+        if h in self.SIZERS:
+            q = p + self.grab_at
+            self.resize_list(self.plw if h == "plbottom" else q.x(), self.plh if h == "plright" else q.y() - self.pl_y)
+            return
         if h == "seek":
             self.dragv = max(0.0, min(1.0, (p.x() - 16 - 14) / 219))
             t = self.pl.current
@@ -183,7 +220,7 @@ class ClassicWindow(QWidget):
             self.say(_("Vyvážení") + f": {v}")
         elif h == "plscroll":
             n = max(0, len(self.pl.items) - self._rows())
-            self.top = round(max(0.0, min(1.0, (p.y() - self.pl_y - 29) / (PLH - 76))) * n)
+            self.top = round(max(0.0, min(1.0, (p.y() - self.pl_y - 29) / (self.plh - 76))) * n)
         elif h.startswith("eq"):
             v = max(-12.0, min(12.0, 12 - (p.y() - self.eq_y - 38 - 5) / 51 * 24))
             v = 0.0 if abs(v) < .8 else round(v, 1)
@@ -260,7 +297,7 @@ class ClassicWindow(QWidget):
 
     # --- kreslení ---
     def _rows(self):
-        return (PLH - 62) // 11
+        return (self.plh - 62) // 11
 
     def step(self, dt):
         e = self.pl.engine
@@ -315,7 +352,7 @@ class ClassicWindow(QWidget):
             p.end()
             return
         # skin se složí v původní velikosti a pak se vyhladí; seznam skladeb se píše až nakonec, ostře
-        im = QImage(W, self.h1, QImage.Format.Format_RGB32)
+        im = QImage(self.w1, self.h1, QImage.Format.Format_RGB32)
         p = QPainter(im)
         self.sharp_list = True
         self._paint(p)
@@ -323,12 +360,9 @@ class ClassicWindow(QWidget):
         p.end()
         r = k * self.devicePixelRatioF()
         p = QPainter(self)
-        for y in range(0, self.h1, 116):
-            h = min(116, self.h1 - y) if y < 232 else self.h1 - y
-            b = self.up.band(y, im.copy(0, y, W, h), round(W * r), round(h * r))
-            p.drawImage(QRectF(0, y * k, W * k, h * k), b)
-            if y >= 232:
-                break
+        for y, w, h in ((0, W, 116), (self.eq_y, W, 116), (self.pl_y, self.plw, self.plh)):
+            if y is not None:
+                p.drawImage(QRectF(0, y * k, w * k, h * k), self.up.band(y, im.copy(0, y, w, h), round(w * r), round(h * r)))
         if self.pl_y:
             p.scale(k, k)
             self._rows_text(p, self.pl_y)
@@ -453,33 +487,35 @@ class ClassicWindow(QWidget):
                 last = q
 
     def _list(self, p, y, act):
-        X, C = self.s.px["pledit"], self.s.pl
+        X, C, w, h1 = self.s.px["pledit"], self.s.pl, self.plw, self.plh
         o = 0 if act else 21
         p.drawPixmap(0, y, X, 0, o, 25, 20)
-        for x in range(25, W - 25, 25):
-            p.drawPixmap(x, y, X, 127, o, min(25, W - 25 - x), 20)
-        p.drawPixmap((W - 100) // 2, y, X, 26, o, 100, 20)
-        p.drawPixmap(W - 25, y, X, 153, o, 25, 20)
+        for x in range(25, w - 25, 25):
+            p.drawPixmap(x, y, X, 127, o, min(25, w - 25 - x), 20)
+        p.drawPixmap((w - 100) // 2, y, X, 26, o, 100, 20)
+        p.drawPixmap(w - 25, y, X, 153, o, 25, 20)
         if self.press == "plclose":
-            p.drawPixmap(W - 11, y + 3, X, 52, 42, 9, 9)
-        body = PLH - 58
+            p.drawPixmap(w - 11, y + 3, X, 52, 42, 9, 9)
+        body = h1 - 58
         for yy in range(0, body, 29):
             h = min(29, body - yy)
             p.drawPixmap(0, y + 20 + yy, X, 0, 42, 12, h)
-            p.drawPixmap(W - 20, y + 20 + yy, X, 31, 42, 20, h)
-        p.drawPixmap(0, y + PLH - 38, X, 0, 72, 125, 38)
-        p.drawPixmap(125, y + PLH - 38, X, 126, 72, 150, 38)
-        r = QRect(12, y + 20, W - 32, body)
+            p.drawPixmap(w - 20, y + 20 + yy, X, 31, 42, 20, h)
+        p.drawPixmap(0, y + h1 - 38, X, 0, 72, 125, 38)
+        for x in range(125, w - 150, 25):
+            p.drawPixmap(x, y + h1 - 38, X, 179, 0, min(25, w - 150 - x), 38)
+        p.drawPixmap(w - 150, y + h1 - 38, X, 126, 72, 150, 38)
+        r = QRect(12, y + 20, w - 32, body)
         p.fillRect(r, QColor(C["normalbg"]))
         if not self.sharp_list:
             self._rows_text(p, y)
         rows = self._rows()
         n = max(1, len(self.pl.items) - rows)
-        p.drawPixmap(W - 15, y + 20 + int(min(1, self.top / n) * (body - 18)), X, 61 if self.drag == "plscroll" else 52, 53, 8, 18)
-        self._text(p, 132, y + PLH - 28, f"{len(self.pl.items)} / {fmt(self.pl.total())}", 90)
+        p.drawPixmap(w - 15, y + 20 + int(min(1, self.top / n) * (body - 18)), X, 61 if self.drag == "plscroll" else 52, 53, 8, 18)
+        self._text(p, w - 143, y + h1 - 28, f"{len(self.pl.items)} / {fmt(self.pl.total())}", 90)
 
     def _rows_text(self, p, y):
-        C = self.s.pl
+        C, w = self.s.pl, self.plw
         f = QFont(C.get("font") or "Arial")
         f.setPixelSize(9)
         p.setFont(f)
@@ -489,10 +525,10 @@ class ClassicWindow(QWidget):
         for i, t in enumerate(self.pl.items[self.top:self.top + rows]):
             yy = y + 22 + i * 11
             if t is self.sel:
-                p.fillRect(12, yy, W - 32, 11, QColor(C["selectedbg"]))
+                p.fillRect(12, yy, w - 32, 11, QColor(C["selectedbg"]))
             p.setPen(QColor(C["current"] if t is self.pl.current else C["normal"]))
             d = fmt(t.duration) if t.duration else ""
             dw = fm.horizontalAdvance(d)
-            p.drawText(QRect(14, yy, W - 42 - dw, 11), Qt.AlignmentFlag.AlignVCenter,
-                       fm.elidedText(f"{self.top + i + 1}. {t.label()}", Qt.TextElideMode.ElideRight, W - 44 - dw))
-            p.drawText(QRect(W - 24 - dw, yy, dw + 2, 11), Qt.AlignmentFlag.AlignVCenter, d)
+            p.drawText(QRect(14, yy, w - 42 - dw, 11), Qt.AlignmentFlag.AlignVCenter,
+                       fm.elidedText(f"{self.top + i + 1}. {t.label()}", Qt.TextElideMode.ElideRight, w - 44 - dw))
+            p.drawText(QRect(w - 24 - dw, yy, dw + 2, 11), Qt.AlignmentFlag.AlignVCenter, d)

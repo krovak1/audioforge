@@ -494,6 +494,7 @@ EN = {
     'Získat osobní klíč': 'Get a personal key',
     'nenalezeno': 'not found',
     'Texty': 'Lyrics',
+    'Velikost playlistu': 'Playlist size',
     'Otisk zvuku nejde vytvořit, chybí program fpcalc (balíček Chromaprint).': 'Cannot create the audio fingerprint, fpcalc is missing (Chromaprint package).',
     'Text zobrazit později': 'Show lyrics later',
     'Text zobrazit dřív': 'Show lyrics earlier',

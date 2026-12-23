@@ -1,5 +1,10 @@
 # Změny
 
+## 1.0.1 – 23. 12. 2026
+
+- **Texty** začínají nahoře a posouvají se samy až do konce, i když text nemá časování (poloha se odhadne podle délky skladby).
+- **Klasické okno:** playlist jde roztáhnout do výšky i do šířky tažením za pravý dolní roh, spodní nebo pravý okraj. Velikost se pamatuje.
+
 ## 1.0.0 – 23. 12. 2026
 
 - **Texty skladeb** (klávesa T nebo tlačítko v horním panelu, stejně se jde i zpět): běží s hudbou, i na celou obrazovku. Berou se z `.lrc`, ze značek v souboru nebo z databáze LRCLIB. Klepnutím na řádek se skladba přetočí, časování jde posunout.

@@ -7,7 +7,7 @@ import os
 import sys
 import time
 import zipfile
-from PyQt6.QtCore import QBuffer, Qt
+from PyQt6.QtCore import QBuffer, QPoint, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -223,7 +223,6 @@ def test_console():
     p = A.plat
     r = p._geo()[1]
     m = p._geo()[0].toPoint()
-    from PyQt6.QtCore import QPoint
     QTest.mousePress(p, Qt.MouseButton.LeftButton, pos=m + QPoint(int(r * .7), 0))
     QTest.qWait(200)
     assert c.mix.a.scratch is not None and abs(c.mix.a.vel) < .01     # ruka na desce ji zastaví
@@ -319,6 +318,35 @@ def test_skins_and_classic():
     assert W.pl.state == "stopped"
     c.step(.05)
     assert not c.grab().isNull()
+
+    def pull(name, dx, dy):
+        a = c.zones()[name].center() * k
+        QTest.mousePress(c, Qt.MouseButton.LeftButton, pos=a)
+        for f in (.5, 1):               # souřadnice jsou vůči levému hornímu rohu, ten se nehýbe
+            QTest.mouseMove(c, a + QPoint(int(dx * f), int(dy * f)) * k)
+            app.processEvents()
+        QTest.mouseRelease(c, Qt.MouseButton.LeftButton, pos=a + QPoint(dx, dy) * k)
+    store.put("classic_scale", 1)
+    c.relayout()
+    k = 1
+    rows = c._rows()
+    for sk in (sid, "dark"):            # pixelový i vektorový skin
+        W.set_skin(sk)
+        pull("plsize", 60, 44)
+        assert (c.plw, c._rows()) == (335, rows + 4), (c.plw, c.plh, c._rows())
+        assert c.width() == 335 * k and c.height() == c.h1 * k and not c.grab().isNull()
+        assert c.mask().contains(QPoint(330, c.pl_y + 50) * k) and not c.mask().contains(QPoint(330, 50) * k)
+        pull("plright", -200, 30)
+        assert (c.plw, c._rows()) == (275, rows + 4)            # užší než hlavní panel být nemůže
+        pull("plbottom", 40, -44)
+        assert (c.plw, c._rows()) == (275, rows)
+    pull("plbottom", 0, 5000)
+    assert c.height() <= c.screen().availableGeometry().height()
+    store.put("classic_plh", 174)
+    store.put("classic_scale", 2)
+    c.relayout()
+    k = 2
+    W.set_skin(sid)
     click("logo")
     assert W.isVisible() and not c.isVisible()
     skins.remove(sid)

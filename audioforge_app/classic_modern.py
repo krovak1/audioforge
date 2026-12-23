@@ -9,7 +9,7 @@ from . import store, theme
 from .theme import T, mix, qc
 from .widgets import draw_seg, fmt
 
-W, PLH = 275, 174
+W = 275
 
 
 class ModernPainter:
@@ -36,7 +36,7 @@ class ModernPainter:
         return QFontMetricsF(self.font(px, bold)).horizontalAdvance(s) / self.k
 
     # --- díly ---
-    def panel(self, p, y, h, title, close, act, first=False):
+    def panel(self, p, y, h, title, close, act, first=False, W=W):
         r = QRectF(0, y, W, h)
         g = QLinearGradient(0, y, 0, y + h)
         g.setColorAt(0, QColor(mix(T["surface2"], "#ffffff", .04)))
@@ -304,7 +304,8 @@ class ModernPainter:
 
     def list(self, p, y, act):
         w, pl = self.w, self.w.pl
-        self.panel(p, y, PLH, "PLAYLIST", "plclose", act)
+        W, PLH = w.plw, w.plh
+        self.panel(p, y, PLH, "PLAYLIST", "plclose", act, W=W)
         body = QRectF(10, y + 18, W - 28, PLH - 54)
         self.lcd(p, body)
         rows = w._rows()
@@ -334,6 +335,9 @@ class ModernPainter:
         p.drawRoundedRect(QRectF(z.center().x() - 2, z.top() + q * (z.height() - h), 4, h), 2, 2)
         for nme, s in (("pladd", "+"), ("plrem", "−"), ("pllist", "≡"), ("plmenu", "•••")):
             self.text(p, self.btn(p, nme), s, T["text"], 6 if nme == "plmenu" else 10)
-        self.lcd(p, QRectF(130, y + PLH - 30, 127, 17))
+        self.lcd(p, QRectF(W - 145, y + PLH - 30, 127, 17))
         k = len(pl.items)
-        self.text(p, QRectF(136, y + PLH - 30, 115, 17), f"{k}  ·  {fmt(pl.total())}", T["lcd_fg"], 7.6, Qt.AlignmentFlag.AlignLeft)
+        self.text(p, QRectF(W - 139, y + PLH - 30, 115, 17), f"{k}  ·  {fmt(pl.total())}", T["lcd_fg"], 7.6, Qt.AlignmentFlag.AlignLeft)
+        p.setPen(QPen(QColor(T["accent"] if w.drag == "plsize" else T["muted"]), .9))
+        for i in (3, 6, 9):
+            p.drawLine(QPointF(W - 3, y + PLH - 3 - i), QPointF(W - 3 - i, y + PLH - 3))
