@@ -281,8 +281,12 @@ class MainWindow(QMainWindow):
         self.mpris = Mpris(self)
         self.keys = None
         if os.name == "nt":
-            self.keys = WinKeys(self)
-            QApplication.instance().installNativeEventFilter(self.keys)
+            try:
+                from .smtc import Smtc
+                self.keys = Smtc(self)
+            except Exception:  # noqa: BLE001 – chybí součást Windows, zůstanou aspoň multimediální klávesy
+                self.keys = WinKeys(self)
+                QApplication.instance().installNativeEventFilter(self.keys)
         g = store.get("geometry")
         if isinstance(g, list) and len(g) == 4 and all(isinstance(x, int) for x in g):
             self.resize(max(1010, g[2]), max(660, g[3]))
@@ -752,6 +756,8 @@ def run_selftest(app, w):
                        capture_output=True, **NOWIN)
     if r.returncode:
         bad.append("ffmpeg: " + r.stderr.decode("utf-8", "replace"))
+    if os.name == "nt" and isinstance(w.keys, WinKeys):
+        bad.append("SMTC: nejde načíst")
     for k in w.pages:
         w.go(k)
     w.pl.play(tags.read(f))

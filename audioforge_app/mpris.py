@@ -1,7 +1,7 @@
 """Ovládání ze systému: MPRIS (panel a multimediální klávesy v KDE/GNOME), na Windows multimediální klávesy."""
 import os
 
-from PyQt6.QtCore import QAbstractNativeEventFilter, QObject, QTimer, QUrl, pyqtClassInfo, pyqtProperty, pyqtSlot
+from PyQt6.QtCore import QAbstractNativeEventFilter, QMetaType, QObject, QTimer, QUrl, QVariant, pyqtClassInfo, pyqtProperty, pyqtSlot
 
 from . import store
 
@@ -9,6 +9,15 @@ try:
     from PyQt6.QtDBus import QDBusAbstractAdaptor, QDBusConnection, QDBusMessage, QDBusObjectPath
 except ImportError:         # Windows
     QDBusAbstractAdaptor = QDBusConnection = None
+
+
+
+def _typed(value, kind):
+    """D-Bus chce přesné typy (seznam textů, 64bitové číslo), jinak si scrobblery údaje nepřečtou."""
+    v = QVariant(value)
+    v.convert(QMetaType(kind.value))
+    return v
+
 
 PATH = "/org/mpris/MediaPlayer2"
 
@@ -89,12 +98,9 @@ if QDBusConnection is not None:
             m = {"mpris:trackid": QDBusObjectPath("/audioforge/track/" + t.uid), "xesam:title": title,
                  "xesam:album": album, "xesam:url": QUrl.fromLocalFile(t.path).toString() if t.kind == "file" else t.path}
             if artist:
-                m["xesam:artist"] = [artist]
+                m["xesam:artist"] = _typed([artist], QMetaType.Type.QStringList)
             if t.duration:
-                from PyQt6.QtCore import QMetaType, QVariant
-                v = QVariant(int(t.duration * 1e6))
-                v.convert(QMetaType(QMetaType.Type.LongLong.value))
-                m["mpris:length"] = v
+                m["mpris:length"] = _typed(int(t.duration * 1e6), QMetaType.Type.LongLong)
             if self.win.art:
                 m["mpris:artUrl"] = QUrl.fromLocalFile(self.win.art).toString()
             return m

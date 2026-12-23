@@ -1,5 +1,7 @@
 """Angličtina."""
 EN = {
+    'Bez vlastního klíče': 'Without your own key',
+    'AudioForge hlásí právě hranou skladbu systému. Nainstalujte Pano Scrobbler, přihlaste se v něm k Last.fm nebo ListenBrainz a mezi aplikacemi povolte AudioForge. Poslech pak zapisuje on.': 'AudioForge reports the current track to the system. Install Pano Scrobbler, sign in to Last.fm or ListenBrainz there and allow AudioForge in its app list. It then does the scrobbling.',
     '80. léta': '80s',
     '90. léta': '90s',
     'Adresa': 'Address',

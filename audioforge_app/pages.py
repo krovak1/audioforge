@@ -809,6 +809,17 @@ class LastfmPage(Page):
                          button(_("Uložit klíč"), "save", self.save_key, "Primary")))
         self.kcard = card(k)
         self.v.addWidget(self.kcard)
+        o = QVBoxLayout()
+        o.setContentsMargins(20, 16, 20, 16)
+        o.setSpacing(9)
+        o.addWidget(label(_("Bez vlastního klíče"), "H2"))
+        o.addWidget(label(_("AudioForge hlásí právě hranou skladbu systému. Nainstalujte Pano Scrobbler, přihlaste se v něm "
+                            "k Last.fm nebo ListenBrainz a mezi aplikacemi povolte AudioForge. Poslech pak zapisuje on."),
+                          "Muted", True))
+        o.addLayout(Flow(button("Pano Scrobbler", "external",
+                                lambda: webbrowser.open("https://kawaiidango.github.io/pano-scrobbler/"), "Primary")))
+        self.ocard = card(o)
+        self.v.addWidget(self.ocard)
         # účet
         a = QVBoxLayout()
         a.setContentsMargins(20, 16, 20, 16)
@@ -873,6 +884,7 @@ class LastfmPage(Page):
     def state(self):
         r, lg, c = lastfm.ready(), lastfm.logged(), store.get("lastfm")
         self.kcard.setVisible(not r)
+        self.ocard.setVisible(not lg)
         self.acard.setVisible(r)
         self.login.setVisible(not lg)
         self.out.setVisible(lg)

@@ -25,7 +25,7 @@ info = VSVersionInfo(ffi=FixedFileInfo(filevers=NUM, prodvers=NUM), kids=[
 
 a = Analysis([os.path.join(ROOT, "audioforge.py")], pathex=[ROOT],
              binaries=[(FF, ".")], datas=[(os.path.join(ROOT, "audioforge_app", "audioforge.svg"), "audioforge_app")],
-             hiddenimports=collect_submodules("keyring.backends") + ["win32timezone"],
+             hiddenimports=collect_submodules("keyring.backends") + ["win32timezone"] + collect_submodules("winrt"),
              excludes=["tkinter", "unittest", "pydoc", "test", "imageio_ffmpeg", "PyQt6.QtQml", "PyQt6.QtQuick", "PyQt6.QtPdf"])
 a.binaries = [b for b in a.binaries if os.path.basename(b[0]).lower() != "opengl32sw.dll"]
 a.datas = [d for d in a.datas if "translations" not in d[0].replace("\\", "/")
