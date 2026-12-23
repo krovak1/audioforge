@@ -279,7 +279,11 @@ def test_identify():
                 return self.out({"status": "error", "error": {"code": st["code"], "message": "x"}}, 400)
             return self.out({"status": "ok", "results": [{"score": .97, "id": "a", "recordings": [
                 {"id": "zzz", "title": "Jasna zprava (live)", "duration": 500, "artists": [{"name": "Olympic"}]},
-                {"id": R1, "title": "Jasná zpráva", "duration": 20, "artists": [{"name": "Olympic", "joinphrase": " & "}, {"name": "Host"}]}]}]})
+                {"id": R1, "title": "Jasná zpráva", "duration": 20, "sources": 9, "artists": [{"name": "Olympic", "joinphrase": " & "}, {"name": "Host"}],
+                 "releasegroups": [{"id": "x", "title": "Výběr", "type": "Album", "secondarytypes": ["Compilation"], "releases": [{"date": {"year": 1970}}]},
+                                   {"id": RG, "title": "Prázdniny na Zemi", "type": "Album", "artists": [{"name": "Olympic"}], "releases": [
+                                       {"id": "r2", "date": {"year": 1995}}, {"id": "r1", "date": {"year": 1980, "month": 5},
+                                        "mediums": [{"position": 1, "tracks": [{"position": 4}]}]}]}]}]}]})
 
         def do_GET(self):
             assert "AudioForge/" in self.headers["User-Agent"] and "http" in self.headers["User-Agent"]
@@ -303,6 +307,8 @@ def test_identify():
     b = f"http://127.0.0.1:{serve(H)}/"
     identify.ACOUSTID, identify.MB, identify.COVERS = b + "lookup", b + "ws/2/", b + "rg/"
     identify._mb.gap = identify._ac.gap = 0
+    identify.PAUSES = (0, 0, 0, 0)
+    assert tags.guess("/x/-1 - Rock This Party.mp3") == ("", "Rock This Party", 1)
     # bez klíče: podle názvu souboru
     config.ACOUSTID_KEY = ""
     p = tone("id/02 - Olympic - Jasna zprava (Official Video).mp3", 20)
@@ -321,6 +327,24 @@ def test_identify():
         ("Jasná zpráva", "Olympic & Host", "Prázdniny na Zemi", 4, "Rock", "sound"), r
     q = st["q"][-1]
     assert q["client"] == "app" and q["user"] == "me" and q["duration"] == "20" and len(q["fingerprint"]) > 50
+    # MusicBrainz přetížený: to, co poznal AcoustID, se neztratí
+    st["busy"] = 99
+    r = identify.identify(x)
+    assert (r["title"], r["artist"], r["album"], r["year"], r["trackno"], r["rg"]) == \
+        ("Jasná zpráva", "Olympic & Host", "Prázdniny na Zemi", "1980", 4, RG), r
+    n = st["busy"]
+    identify.identify(x)
+    assert st["busy"] == n                      # a chvíli se tam zbytečně nechodí
+    config.ACOUSTID_KEY = ""
+    try:
+        identify.identify(p)
+        raise SystemExit("měla být chyba")
+    except identify.IdentifyError as e:
+        assert str(e) == "busy MusicBrainz", e
+    config.ACOUSTID_KEY = "app"
+    st["busy"] = 3                              # krátké přetížení se přečká
+    identify._down.clear()
+    assert identify._mbget("recording/" + R1)["title"] == "Jasná zpráva" and not st["busy"]
     # zápis nepřepíše, co v souboru je
     tags.write(x, {"album": "Moje album"})
     library.scan([os.path.join(TMP, "id")])

@@ -58,35 +58,49 @@ def by_sound():
     return bool(keys()[0])
 
 
-def _fetch(req, limit, tries=2):
+PAUSES = (1.5, 3, 5, 8)      # čekání, když je server přetížený
+_down = {}                  # služba -> do kdy ji už tolik nezkoušet
+
+
+def _fetch(req, limit, name, tries=0):
+    """tries: 0 = u přetíženého serveru trpělivě, 1 = jen jednou."""
+    if not tries:
+        tries = 2 if _down.get(name, 0) > time.monotonic() else len(PAUSES) + 1
+    slow = 0
     for i in range(tries):
         limit.wait()
         try:
             with urllib.request.urlopen(req, timeout=12) as r:
                 b = r.read(8_000_000)
+                _down.pop(name, None)
                 return gzip.decompress(b) if r.headers.get("Content-Encoding") == "gzip" else b
         except urllib.error.HTTPError as e:
-            if e.code in (429, 503) and i + 1 < tries:
-                time.sleep(2 * (i + 1))
-                continue
             if e.code == 404:
                 return None
-            raise IdentifyError(_message(e)) from e
+            if e.code not in (429, 500, 502, 503, 504):
+                raise IdentifyError(_message(e, name)) from e
+            err = "busy " + name
         except OSError as e:
-            if i + 1 == tries:
-                raise IdentifyError(str(getattr(e, "reason", e))) from e
-    return None
+            err, slow = f"{name}: {getattr(e, 'reason', e)}", slow + 1
+            if slow == 2:
+                break
+        if i + 1 < tries:
+            time.sleep(PAUSES[min(i, len(PAUSES) - 1)])
+    _down[name] = time.monotonic() + 60
+    raise IdentifyError(err)
 
 
-def _message(e):
+CODES = {4: "key", 5: "key", 6: "key", 21: "user"}
+
+
+def _message(e, name):
     try:
-        d = json.loads(e.read(20_000))
-        x = d.get("error") or {}
+        x = json.loads(e.read(20_000)).get("error") or {}
         if isinstance(x, dict):
-            return {4: "key", 6: "key", 21: "user", 5: "key"}.get(x.get("code"), x.get("message") or f"HTTP {e.code}")
+            return CODES.get(x.get("code"), f"{name}: {x.get('message') or e.code}")
     except (ValueError, OSError, AttributeError):
         pass
-    return f"HTTP {e.code}"
+    return f"{name}: HTTP {e.code}"
 
 
 def fpcalc():
@@ -118,32 +132,52 @@ def _credit(a):
 
 
 def lookup(dur, fp):
-    """[(skóre, id nahrávky, název, interpret)] podle otisku."""
+    """[(skóre, počet zdrojů, nahrávka ve tvaru jako z MusicBrainz)] podle otisku."""
     app, user = keys()
-    q = {"client": app, "duration": int(round(dur)), "fingerprint": fp, "meta": "recordings", "format": "json"}
+    q = {"client": app, "duration": int(round(dur)), "fingerprint": fp, "format": "json",
+         "meta": "recordings releasegroups releases tracks sources"}
     if user:
         q["user"] = user
     req = urllib.request.Request(ACOUSTID, data=gzip.compress(urllib.parse.urlencode(q).encode()), headers={
         "User-Agent": config.UA, "Content-Encoding": "gzip", "Content-Type": "application/x-www-form-urlencoded"})
-    d = json.loads(_fetch(req, _ac) or b"{}")
+    d = json.loads(_fetch(req, _ac, "AcoustID") or b"{}")
     if d.get("status") != "ok":
-        c = (d.get("error") or {}).get("code")
-        raise IdentifyError({4: "key", 6: "key", 21: "user"}.get(c, (d.get("error") or {}).get("message", "AcoustID")))
+        x = d.get("error") or {}
+        raise IdentifyError(CODES.get(x.get("code"), "AcoustID: " + str(x.get("message", "?"))))
     out = []
     for r in d.get("results") or []:
         for x in r.get("recordings") or []:
             if x.get("title"):
                 gap = abs((x.get("duration") or dur) - dur)
-                arts = x.get("artists") or []
-                out.append((float(r.get("score") or 0) - min(.3, gap / 60), x["id"], x["title"],
-                            "".join(a.get("name", "") + (a.get("joinphrase") or ("" if i == len(arts) - 1 else ", "))
-                                    for i, a in enumerate(arts)).strip()))
-    return sorted(out, key=lambda t: -t[0])
+                out.append((float(r.get("score") or 0) - min(.3, gap / 60), int(x.get("sources") or 1), _record(x)))
+    return sorted(out, key=lambda t: (-t[0], -t[1]))
 
 
-def _mbget(path, **q):
+def _people(arts):
+    arts = arts or []
+    return [{"name": a.get("name", ""), "joinphrase": a.get("joinphrase") or ("" if i == len(arts) - 1 else ", ")}
+            for i, a in enumerate(arts)]
+
+
+def _record(x):
+    """Nahrávka z AcoustID ve tvaru MusicBrainz, album se pak vybírá stejně."""
+    rels = []
+    for g in x.get("releasegroups") or []:
+        rs = g.get("releases") or []
+        years = [str(r["date"]["year"]) for r in rs if isinstance(r.get("date"), dict) and r["date"].get("year")]
+        year = min(years, default="")
+        tr = [t for r in rs for m in r.get("mediums") or [] for t in m.get("tracks") or []]
+        rels.append({"title": g.get("title") or (rs[0].get("title") if rs else "") or "", "date": year,
+                     "artist-credit": _people(g.get("artists") or (rs[0].get("artists") if rs else None)),
+                     "release-group": {"id": g.get("id", ""), "primary-type": g.get("type"), "first-release-date": year,
+                                       "secondary-types": g.get("secondarytypes") or []},
+                     "media": [{"tracks": tr[:1]}]})
+    return {"id": x["id"], "title": x["title"], "artist-credit": _people(x.get("artists")), "releases": [r for r in rels if r["title"]]}
+
+
+def _mbget(path, tries=0, **q):
     q["fmt"] = "json"
-    b = _fetch(urllib.request.Request(MB + path + "?" + urllib.parse.urlencode(q), headers={"User-Agent": config.UA}), _mb)
+    b = _fetch(urllib.request.Request(MB + path + "?" + urllib.parse.urlencode(q), headers={"User-Agent": config.UA}), _mb, "MusicBrainz", tries)
     return json.loads(b) if b else {}
 
 
@@ -248,14 +282,20 @@ def identify(path, t=None, step=lambda s: None):
             step("acoustid")
             hits = lookup(dur, fp)
             if hits:
-                step("mb")
                 top = [h for h in hits if h[0] > hits[0][0] - .02]
-                h = max(top, key=lambda h: _alike(t.title, h[2]) + _alike(t.artist, h[3]))   # stejně dobré: rozhodne název
-                rec = _mbget("recording/" + h[1], inc="artist-credits+releases+release-groups+media+genres")
-                if rec.get("title"):
-                    return _result(rec, h[0], "sound")
-                return {"title": h[2], "artist": h[3], "album": "", "albumartist": "", "year": "", "trackno": 0, "genre": "",
-                        "rg": "", "score": round(h[0], 2), "how": "sound"}
+                most = max(h[1] for h in top)
+                # stejně dobré shody: rozhodne název souboru a počet lidí, kteří otisk potvrdili
+                h = max(top, key=lambda h: _alike(t.title, h[2]["title"]) + _alike(t.artist, _credit(h[2]["artist-credit"]))
+                        + h[1] / most)
+                rec = h[2]
+                if _down.get("MusicBrainz", 0) < time.monotonic():      # žánr a přesnější album, když server zrovna stíhá
+                    step("mb")
+                    try:
+                        full = _mbget("recording/" + rec["id"], 1, inc="artist-credits+releases+release-groups+media+genres")
+                        rec = full if full.get("title") else rec
+                    except (IdentifyError, ValueError):
+                        pass
+                return _result(rec, h[0], "sound")
         except IdentifyError as e:
             err = e
     step("name")
@@ -270,7 +310,7 @@ def cover(rg):
     if not re.fullmatch(r"[0-9a-f-]{36}", rg or ""):
         return None
     try:
-        b = _fetch(urllib.request.Request(COVERS + rg + "/front-500", headers={"User-Agent": config.UA}), _mb)
+        b = _fetch(urllib.request.Request(COVERS + rg + "/front-500", headers={"User-Agent": config.UA}), _mb, "Cover Art Archive")
     except IdentifyError:
         return None
     return b if b and (b[:2] == b"\xff\xd8" or b[:4] == b"\x89PNG") else None

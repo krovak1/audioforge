@@ -157,7 +157,7 @@ class IdentifyDialog(QDialog):
         self.setWindowTitle(_("Rozpoznat hudbu"))
         self.resize(940, 560)
         self.tracks, self.res, self.done_paths = tracks, [None] * len(tracks), []
-        self.stop, self.n, self.err, self.filling = False, 0, "", False
+        self.stop, self.n, self.err, self.filling, self.failed, self.todo = False, 0, "", False, set(), []
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
         v.setSpacing(10)
@@ -196,7 +196,8 @@ class IdentifyDialog(QDialog):
         self.cov.setChecked(store.get("acoustid")["cover"])
         self.over = QCheckBox(_("Přepsat i značky, které už v souboru jsou"))
         self.ok = button(_("Zapsat vybrané"), "save", self.write, "Primary")
-        v.addLayout(Flow(self.cov, self.over, None, button(_("Zavřít"), None, self.reject), self.ok, stretch=False))
+        self.again = button(_("Zkusit znovu"), "update", lambda: self.start(sorted(self.failed)), tip=_("Zopakuje jen skladby s chybou"))
+        v.addLayout(Flow(self.cov, self.over, None, self.again, button(_("Zavřít"), None, self.reject), self.ok, stretch=False))
         self.start()
 
     def keys(self):
@@ -204,30 +205,37 @@ class IdentifyDialog(QDialog):
             self.stop = True
             QTimer.singleShot(300, self.start)
 
-    def start(self):
+    def start(self, todo=None):
+        self.todo = list(range(len(self.tracks))) if not isinstance(todo, list) else todo
         self.stop, self.n, self.err, self.gen = False, 0, "", object()
+        self.bar.setRange(0, len(self.todo))
         self.bar.setValue(0)
         self.bar.show()
         self.ok.setEnabled(False)
-        for i in range(len(self.tracks)):
+        self.again.hide()
+        for i in self.todo:
             self.show_stage(self.gen, i, "wait")
         self._next(0, self.gen)
         self.state()
 
+    def explain(self, e):
+        if e.startswith("busy "):
+            return _("{s} je teď přetížený. Zkuste to za chvíli znovu.").format(s=e[5:])
+        return {"key": _("AcoustID nepřijal klíč, hledám podle názvu souboru."),
+                "user": _("AcoustID chce i váš osobní klíč, hledám podle názvu souboru."),
+                "fingerprint": _("Otisk zvuku nejde vytvořit, chybí program fpcalc (balíček Chromaprint).")}.get(e, e)
+
     def state(self):
-        if self.err in ("key", "user"):
-            s = _("AcoustID nepřijal klíč, hledám podle názvu souboru.") if self.err == "key" else \
-                _("AcoustID chce i váš osobní klíč, hledám podle názvu souboru.")
-        elif self.err == "fingerprint":
-            s = _("Otisk zvuku nejde vytvořit, chybí program fpcalc (balíček Chromaprint).")
-        elif self.err:
-            s = self.err
+        run = self.n < len(self.todo)
+        if self.err:
+            s = self.explain(self.err)
+        elif not run:
+            s = _("Hotovo. Zaškrtněte, co sedí, a klikněte na Zapsat vybrané. Údaje jdou dvojklikem upravit.")
         elif identify.by_sound():
-            s = _("Poznávám podle zvuku…") if self.n < len(self.tracks) else \
-                _("Hotovo. Zaškrtněte, co sedí, a klikněte na Zapsat vybrané. Údaje jdou dvojklikem upravit.")
+            s = _("Poznávám podle zvuku…")
         else:
             s = _("Hledám podle názvu souboru. Přesnější je rozpoznání podle zvuku, potřebuje klíč zdarma.")
-        self.info.setText(s + (f"  {self.n}/{len(self.tracks)}" if self.n < len(self.tracks) else ""))
+        self.info.setText(s + (f"  {self.n}/{len(self.todo)}" if run else ""))
 
     def show_stage(self, gen, i, s):
         if gen is self.gen and not self.stop:
@@ -240,26 +248,28 @@ class IdentifyDialog(QDialog):
         if not self.filling and self.KEYS[it.column()] and it.text().strip():
             self.t.item(it.row(), 0).setCheckState(Qt.CheckState.Checked)
 
-    def _next(self, i, gen):
+    def _next(self, k, gen):
         """Po jedné: databáze povolují jeden dotaz za vteřinu."""
         if self.stop or gen is not self.gen:
             return
-        if i >= len(self.tracks):
+        if k >= len(self.todo):
             self.bar.hide()
             self.ok.setEnabled(True)
+            self.again.setVisible(bool(self.failed))
             return self.state()
+        i = self.todo[k]
         t = self.tracks[i]
 
         def done(r):
             if gen is self.gen and not self.stop:
                 self.show_row(i, r)
-                self._step(i, gen)
+                self._step(k, gen)
 
         def fail(e):
             if gen is self.gen and not self.stop:
                 self.err = str(e)
                 self.show_row(i, None, self.err)
-                self._step(i, gen)
+                self._step(k, gen)
 
         def step(s):
             try:
@@ -269,15 +279,16 @@ class IdentifyDialog(QDialog):
         workers.run(lambda: identify.identify(t.path, tags.read(t.path), step=step), done, fail, pool="identify")
         return None
 
-    def _step(self, i, gen):
-        self.n = i + 1
+    def _step(self, k, gen):
+        self.n = k + 1
         self.bar.setValue(self.n)
         self.state()
-        self._next(i + 1, gen)
+        self._next(k + 1, gen)
 
     def show_row(self, i, r, err=""):
         self.res[i] = r
         self.filling = True
+        (self.failed.add if err else self.failed.discard)(i)
         c = self.t.item(i, 0)
         c.setFlags(c.flags() | Qt.ItemFlag.ItemIsUserCheckable)
         c.setCheckState(Qt.CheckState.Checked if r and r["score"] >= identify.AUTO else Qt.CheckState.Unchecked)
@@ -286,8 +297,8 @@ class IdentifyDialog(QDialog):
             it.setText(str(r[k]) if r else "")
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
         s = self.t.item(i, 6)
-        s.setText(f"{r['score'] * 100:.0f} %" if r else _("chyba") if err else _("nenalezeno"))
-        s.setToolTip(err)
+        s.setText(f"{r['score'] * 100:.0f} %" if r else _("přetíženo") if err.startswith("busy ") else _("chyba") if err else _("nenalezeno"))
+        s.setToolTip(self.explain(err))
         s.setForeground(QColor(T["muted"] if not r else T["ok"] if r["score"] >= identify.AUTO else T["warn"]))
         if r:
             s.setToolTip(_("Podle zvuku") if r["how"] == "sound" else _("Podle názvu souboru"))

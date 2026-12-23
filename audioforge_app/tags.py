@@ -72,7 +72,7 @@ def guess(path):
     """Interpret a název z názvu souboru, když chybí značky."""
     stem = os.path.splitext(os.path.basename(path))[0].replace("_", " ").strip()
     no = 0
-    m = re.match(r"^(\d{1,3})(?:\s*[.\-]\s*|\s+)(?=\D)(.+)$", stem)
+    m = re.match(r"^[-–\s]*(\d{1,3})(?:\s*[.\-]\s*|\s+)(?=\D)(.+)$", stem)
     if m:
         no, stem = int(m.group(1)), m.group(2).strip()
     if " - " in stem:

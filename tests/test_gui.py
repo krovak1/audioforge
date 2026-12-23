@@ -452,6 +452,10 @@ def test_identify_dialog():
         t0 = time.monotonic()
         wait(lambda: d.ok.isEnabled())
         assert time.monotonic() - t0 < 2 and d.t.item(1, 6).text() == "chyba"
+        assert d.again.isVisible()
+        d.again.click()                                     # zopakuje jen neúspěšné
+        assert d.todo == [1]
+        wait(lambda: d.ok.isEnabled())
         assert d.t.item(0, 0).checkState() == Qt.CheckState.Checked and d.t.item(1, 0).checkState() == Qt.CheckState.Unchecked
         assert "osobní klíč" in d.info.text() and tags.read(a).bare         # bez potvrzení se nic nezapíše
         d.t.item(0, 3).setText("Opravený název")

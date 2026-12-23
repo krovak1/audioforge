@@ -1,10 +1,10 @@
 """Konstanty aplikace."""
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 CHANNEL = ""          # u ostrého vydání nechat prázdné
 APP_NAME = "AudioForge"
 APP_ID = "audioforge"
 REPO = "krovak1/audioforge"
-UA = f"AudioForge/{VERSION} (+https://github.com/{REPO})"
+UA = f"AudioForge/{VERSION} ( https://github.com/{REPO} )"
 
 # Klíč aplikace pro Last.fm (https://www.last.fm/api/account/create, vyžaduje předplatné Last.fm Pro).
 # Když je vyplníte tady, uživatelé se jen přihlásí a žádný klíč neřeší.

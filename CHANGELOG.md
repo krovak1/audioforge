@@ -1,5 +1,10 @@
 # Změny
 
+## 1.0.3 – 23. 12. 2026
+
+- **Rozpoznávání podle zvuku** funguje, i když je MusicBrainz přetížený. Interpret, název, album, rok i číslo se berou rovnou z AcoustID.
+- U přetíženého serveru program chvíli počká a zkusí to znovu. Neúspěšné skladby zopakuje tlačítko Zkusit znovu a chyba říká, která služba neodpovídá.
+
 ## 1.0.2 – 23. 12. 2026
 
 - **Rozpoznávání hudby** má vlastní frontu, takže ho nezdrží jiná práce na pozadí. U každé skladby je vidět, co se právě děje, případně chyba.

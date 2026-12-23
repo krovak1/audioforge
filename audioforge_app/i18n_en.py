@@ -493,6 +493,8 @@ EN = {
     'Získat osobní klíč': 'Get a personal key',
     'nenalezeno': 'not found',
     'Texty': 'Lyrics',
+    '{s} je teď přetížený. Zkuste to za chvíli znovu.': '{s} is overloaded right now. Try again in a moment.',
+    'přetíženo': 'overloaded', 'Zkusit znovu': 'Try again', 'Zopakuje jen skladby s chybou': 'Repeats only the tracks that failed',
     'čeká': 'waiting', 'otisk…': 'fingerprint…', 'podle názvu…': 'by name…', 'chyba': 'error',
     'Poznávám podle zvuku…': 'Recognizing by sound…',
     'Hotovo. Zaškrtněte, co sedí, a klikněte na Zapsat vybrané. Údaje jdou dvojklikem upravit.': 'Done. Tick what fits and click Save selected. Double-click to edit a value.',
