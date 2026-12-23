@@ -17,7 +17,7 @@ app = QApplication([])
 app.setQuitOnLastWindowClosed(False)
 from audioforge_app import i18n, net, player, radio, skins, soundcloud, store, tags, theme, ui  # noqa: E402
 
-SAME = {"#", "+ −", "Album", "Auto DJ", "Chillout", "Cloud", "Country", "Ctrl+W", "Dance", "F11", "Folk", "Hip hop",
+SAME = {"T", "#", "+ −", "Album", "Auto DJ", "Chillout", "Cloud", "Country", "Ctrl+W", "Dance", "F11", "Folk", "Hip hop",
         "House", "J", "Jazz", "L", "M", "Metal", "Neon", "Nextcloud / ownCloud", "Oldies", "Playlist", "Pop", "Retro 97",
         "Rock", "S / R", "Q W E / I O P", "BPM", "Techno", "Text", "Z  X  C  V  B", "← →", "pCloud (USA)", "Crossfader", "Flanger", "{n} s"}
 
@@ -57,6 +57,7 @@ def test_translation():
     for lst in ([(k, n) for k, n in pages.DjPage.STYLES], pages.LibraryPage.ORDER, pages.VisPage.NAMES, pages.LastfmPage.PERIODS, radio_page.ORDER,
                 radio_page.GENRES, radio_page.LANGS):
         s |= {n for _k, n in lst}
+    s |= set(dialogs.IdentifyDialog.COLS) - {""}
     s |= {x for p in settings_page.KEYS for x in p} | set(classic.ClassicWindow.TIPS.values())
     assert not s - set(i18n.EN) - SAME, s - set(i18n.EN) - SAME
     import re
@@ -322,6 +323,70 @@ def test_skins_and_classic():
     assert W.isVisible() and not c.isVisible()
     skins.remove(sid)
     W.set_skin("dark")
+
+
+def test_lyrics_page():
+    from audioforge_app import lyrics
+    pg, p = W.pages["text"], tone("ly/Kapela - Pokus.mp3", 12)
+    with open(lyrics.sidecar(p), "w", encoding="utf-8") as f:
+        f.write("[00:00.00]nultý\n[00:01.00]první řádek\n[00:02.00]\n[00:03.00]" + "dlouhý řádek, který se musí zalomit " * 9 + "\n[00:08.00]poslední\n")
+    W.go("list")
+    W.add_paths([p], play=True)
+    wait(lambda: W.pl.current is not None and W.pl.current.path == p and W.pl.position() > .2)
+    assert pg.key is None or pg.key[0] != p                 # dokud stránka není vidět, nic se nehledá
+    QTest.keyClick(W, Qt.Key.Key_T)
+    wait(lambda: pg.view.ly is not None and pg.view.ly.synced)
+    wait(lambda: pg.view.cur == 1)
+    v = pg.view
+    assert v.rows[3][1] > v.rows[1][1] * 1.8                # dlouhý řádek je zalomený
+    a = [y for y, _h in v.rows]
+    assert all(a[i] + v.rows[i][1] <= a[i + 1] for i in range(len(a) - 1))
+    y, h = v.rows[4]
+    v.y = y
+    from PyQt6.QtCore import QPoint
+    QTest.mouseClick(v, Qt.MouseButton.LeftButton, pos=QPoint(v.width() // 2, int(y + h / 2 + v.origin())))
+    wait(lambda: W.pl.position() >= 7.9 and v.cur == 4)
+    pg.move_time(-.5)
+    assert v.ly.shift == -.5 and lyrics.find(p, "Kapela", "Pokus", net_ok=False).shift == -.5
+    pg.full()
+    QTest.qWait(80)
+    assert v.isFullScreen() and pg.visible_now()
+    QTest.keyClick(v, Qt.Key.Key_Escape)
+    QTest.qWait(80)
+    assert not v.isFullScreen() and v.isVisible()
+    W.pl.stop()
+    W.pl.play(W.pl.items[0])
+    wait(lambda: v.ly is None and "neodpovídá" in v.msg or "nenašel" in v.msg)     # bez sítě srozumitelná hláška
+    W.pl.stop()
+
+
+def test_identify_dialog():
+    from audioforge_app import dialogs, identify
+    a, b = tone("id/x1.mp3", 3), tone("id/x2.mp3", 3)
+    old = identify.identify
+
+    def fake(path, t=None):
+        if path == b:
+            raise identify.IdentifyError("user")
+        return {"title": "Název", "artist": "Interpret", "album": "Deska", "albumartist": "Interpret", "year": "1999", "trackno": 2,
+                "genre": "Rock", "rg": "", "score": .97, "how": "sound"}
+    identify.identify = fake
+    try:
+        d = dialogs.IdentifyDialog(W, [tags.read(a), tags.read(b)])
+        d.show()
+        wait(lambda: d.ok.isEnabled())
+        assert d.t.item(0, 0).checkState() == Qt.CheckState.Checked and d.t.item(1, 0).checkState() == Qt.CheckState.Unchecked
+        assert "osobní klíč" in d.info.text() and tags.read(a).bare         # bez potvrzení se nic nezapíše
+        d.t.item(0, 3).setText("Opravený název")
+        d.write()
+        wait(lambda: d.done_paths)
+        t = tags.read(a)
+        assert (t.title, t.artist, t.album, t.trackno) == ("Opravený název", "Interpret", "Deska", 2) and tags.read(b).bare
+        d = dialogs.IdentifyDialog(W, [tags.read(a)] * 3)                    # zavření uprostřed hledání
+        d.reject()
+        QTest.qWait(150)
+    finally:
+        identify.identify = old
 
 
 def test_command_line():

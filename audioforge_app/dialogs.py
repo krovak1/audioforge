@@ -1,13 +1,15 @@
 """Dialogy: editor značek, skok na skladbu, přidání cloudu, editor barev."""
 import os
 import urllib.parse
+import webbrowser
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
-                             QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout)
+from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
+                             QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
+                             QTableWidget, QTableWidgetItem, QVBoxLayout)
 
-from . import library, tags, webdav, workers
+from . import config, identify, library, store, tags, webdav, workers
 from .i18n import tr as _
 from .library import fold
 from .theme import T
@@ -110,6 +112,192 @@ class TagDialog(QDialog):
                 QMessageBox.warning(self, "AudioForge", _("Některé soubory se nepodařilo uložit:") + "\n" + "\n".join(errs[:10]))
             self.accept()
         workers.run(job, done, lambda e: (self.ok.setEnabled(True), QMessageBox.warning(self, "AudioForge", str(e))))
+
+
+class KeyDialog(QDialog):
+    """Klíče AcoustID pro rozpoznávání podle zvuku."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("AcoustID")
+        self.setMinimumWidth(560)
+        c = store.get("acoustid")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(22, 20, 22, 18)
+        v.setSpacing(11)
+        v.addWidget(label(_("Rozpoznávání podle zvuku"), "H2"))
+        v.addWidget(label(_("AcoustID je otevřená databáze otisků hudby, zdarma pro nekomerční použití. Posílá se jen otisk "
+                            "skladby a její délka, ne samotná hudba."), "Muted", True))
+        self.app, self.user = QLineEdit(c["app"]), QLineEdit(c["user"])
+        if not config.ACOUSTID_KEY:
+            v.addWidget(label(_("Klíč aplikace"), "H3"))
+            v.addWidget(self.app)
+            v.addLayout(Flow(button(_("Zaregistrovat aplikaci"), "external",
+                                    lambda: webbrowser.open("https://acoustid.org/new-application"))))
+        v.addWidget(label(_("Váš osobní klíč"), "H3"))
+        v.addWidget(label(_("Od 1. ledna 2027 ho AcoustID vyžaduje. Po přihlášení ho zkopírujete ze své stránky."), "Muted", True))
+        v.addWidget(self.user)
+        v.addLayout(Flow(button(_("Získat osobní klíč"), "external", lambda: webbrowser.open("https://acoustid.org/api-key"))))
+        v.addLayout(Flow(None, button(_("Zrušit"), None, self.reject), button(_("Uložit"), "save", self.save, "Primary"), stretch=False))
+
+    def save(self):
+        store.get("acoustid").update(app=self.app.text().strip(), user=self.user.text().strip())
+        store.save()
+        self.accept()
+
+
+class IdentifyDialog(QDialog):
+    """Rozpozná skladby a nabídne značky k potvrzení. Do souborů zapíše až po kliknutí."""
+    COLS = ("", "Soubor", "Interpret", "Název", "Album", "Rok", "Shoda")
+    KEYS = (None, None, "artist", "title", "album", "year", None)
+
+    def __init__(self, parent, tracks):
+        super().__init__(parent)
+        self.setWindowTitle(_("Rozpoznat hudbu"))
+        self.resize(940, 560)
+        self.tracks, self.res, self.done_paths = tracks, [None] * len(tracks), []
+        self.stop, self.n, self.err = False, 0, ""
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 16)
+        v.setSpacing(10)
+        v.addWidget(label(_("Rozpoznat hudbu"), "H2"))
+        h = QHBoxLayout()
+        self.info = label("", "Muted", True)
+        h.addWidget(self.info, 1)
+        self.kb = button(_("Nastavit rozpoznávání podle zvuku"), "settings", self.keys)
+        h.addWidget(self.kb)
+        v.addLayout(h)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, len(tracks))
+        self.bar.setFixedHeight(8)
+        v.addWidget(self.bar)
+        t = self.t = QTableWidget(len(tracks), len(self.COLS))
+        t.setHorizontalHeaderLabels([_(c) if c else "" for c in self.COLS])
+        t.verticalHeader().hide()
+        t.setShowGrid(False)
+        t.setAlternatingRowColors(True)
+        t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        hh = t.horizontalHeader()
+        for i in range(1, 5):
+            hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Stretch)
+        for i, w in ((0, 34), (5, 60), (6, 100)):
+            t.setColumnWidth(i, w)
+        for r, x in enumerate(tracks):
+            for c in range(len(self.COLS)):
+                it = QTableWidgetItem(os.path.basename(x.path) if c == 1 else "")
+                it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+                            | (Qt.ItemFlag.ItemIsEditable if self.KEYS[c] else Qt.ItemFlag(0)))
+                t.setItem(r, c, it)
+            t.item(r, 1).setToolTip(x.path)
+        v.addWidget(t, 1)
+        self.cov = QCheckBox(_("Doplnit i obal alba"))
+        self.cov.setChecked(store.get("acoustid")["cover"])
+        self.over = QCheckBox(_("Přepsat i značky, které už v souboru jsou"))
+        self.ok = button(_("Zapsat vybrané"), "save", self.write, "Primary")
+        v.addLayout(Flow(self.cov, self.over, None, button(_("Zavřít"), None, self.reject), self.ok, stretch=False))
+        self.start()
+
+    def keys(self):
+        if KeyDialog(self).exec():
+            self.stop = True
+            QTimer.singleShot(300, self.start)
+
+    def start(self):
+        self.stop, self.n, self.err, self.gen = False, 0, "", object()
+        self.bar.setValue(0)
+        self.bar.show()
+        self.ok.setEnabled(False)
+        self._next(0, self.gen)
+        self.state()
+
+    def state(self):
+        if self.err in ("key", "user"):
+            s = _("AcoustID nepřijal klíč, hledám podle názvu souboru.") if self.err == "key" else \
+                _("AcoustID chce i váš osobní klíč, hledám podle názvu souboru.")
+        elif self.err:
+            s = self.err
+        elif identify.by_sound():
+            s = _("Poznávám podle zvuku, zkontrolujte návrhy a zapište je.")
+        else:
+            s = _("Hledám podle názvu souboru. Přesnější je rozpoznání podle zvuku, potřebuje klíč zdarma.")
+        self.info.setText(s + (f"  {self.n}/{len(self.tracks)}" if self.n < len(self.tracks) else ""))
+
+    def _next(self, i, gen):
+        """Po jedné: databáze povolují jeden dotaz za vteřinu."""
+        if self.stop or gen is not self.gen:
+            return
+        if i >= len(self.tracks):
+            self.bar.hide()
+            self.ok.setEnabled(True)
+            return self.state()
+        t = self.tracks[i]
+
+        def done(r):
+            if gen is self.gen and not self.stop:
+                self.show_row(i, r)
+                self._step(i, gen)
+
+        def fail(e):
+            if gen is self.gen and not self.stop:
+                self.err = str(e)
+                self.show_row(i, None)
+                self._step(i, gen)
+        workers.run(lambda: identify.identify(t.path, tags.read(t.path)), done, fail, pool="serial")
+        return None
+
+    def _step(self, i, gen):
+        self.n = i + 1
+        self.bar.setValue(self.n)
+        self.state()
+        self._next(i + 1, gen)
+
+    def show_row(self, i, r):
+        self.res[i] = r
+        c = self.t.item(i, 0)
+        c.setFlags(c.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        c.setCheckState(Qt.CheckState.Checked if r and r["score"] >= identify.AUTO else Qt.CheckState.Unchecked)
+        for k, col in (("artist", 2), ("title", 3), ("album", 4), ("year", 5)):
+            self.t.item(i, col).setText(str(r[k]) if r else "")
+        s = self.t.item(i, 6)
+        s.setText(f"{r['score'] * 100:.0f} %" if r else _("nenalezeno"))
+        s.setForeground(QColor(T["muted"] if not r else T["ok"] if r["score"] >= identify.AUTO else T["warn"]))
+        if r:
+            s.setToolTip(_("Podle zvuku") if r["how"] == "sound" else _("Podle názvu souboru"))
+
+    def write(self):
+        jobs = []
+        for i, r in enumerate(self.res):
+            if self.t.item(i, 0).checkState() == Qt.CheckState.Checked:
+                x = dict(r or {"rg": "", "trackno": 0})
+                x.update({k: self.t.item(i, c).text().strip() for k, c in (("artist", 2), ("title", 3), ("album", 4), ("year", 5))})
+                jobs.append((self.tracks[i].path, x))
+        if not jobs:
+            return
+        cov, over = self.cov.isChecked(), self.over.isChecked()
+        store.get("acoustid")["cover"] = cov
+        self.ok.setEnabled(False)
+        self.info.setText(_("Zapisuji…"))
+
+        def job():
+            ok, bad = [], []
+            for p, r in jobs:
+                try:
+                    if identify.apply(p, r, over, cov):
+                        ok.append(p)
+                except Exception as e:  # noqa: BLE001
+                    bad.append(f"{os.path.basename(p)}: {e}")
+            library.refresh(ok)
+            return ok, bad
+
+        def done(r):
+            self.done_paths, bad = r
+            if bad:
+                QMessageBox.warning(self, "AudioForge", _("Některé soubory se nepodařilo uložit:") + "\n" + "\n".join(bad[:10]))
+            self.accept()
+        workers.run(job, done, lambda e: (self.ok.setEnabled(True), self.info.setText(str(e))))
+
+    def done(self, r):
+        self.stop = True
+        super().done(r)
 
 
 class JumpDialog(QDialog):

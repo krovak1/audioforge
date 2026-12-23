@@ -7,7 +7,7 @@ SetCompressor /SOLID lzma
 !define REG "Software\Microsoft\Windows\CurrentVersion\Uninstall\AudioForge"
 !define EXE "$INSTDIR\AudioForge.exe"
 
-Name "AudioForge ${VER} beta"
+Name "AudioForge ${VER}"
 OutFile "${OUT}"
 InstallDir "$PROGRAMFILES64\AudioForge"
 InstallDirRegKey HKLM "${REG}" "InstallLocation"
@@ -46,6 +46,8 @@ LangString M_ADD ${LANG_CZECH} "Přidat do playlistu"
 LangString M_ADD ${LANG_ENGLISH} "Add to playlist"
 LangString M_TAGS ${LANG_CZECH} "Upravit značky (ID3)"
 LangString M_TAGS ${LANG_ENGLISH} "Edit tags (ID3)"
+LangString M_ID ${LANG_CZECH} "Rozpoznat hudbu"
+LangString M_ID ${LANG_ENGLISH} "Identify music"
 
 Function .onInit
   ${IfNot} ${RunningX64}
@@ -83,6 +85,7 @@ FunctionEnd
   !insertmacro VERB "Software\Classes\${CLS}\shell\AudioForge" "1play" "$(M_PLAY)" "--play"
   !insertmacro VERB "Software\Classes\${CLS}\shell\AudioForge" "2add" "$(M_ADD)" "--enqueue"
   !insertmacro VERB "Software\Classes\${CLS}\shell\AudioForge" "3tags" "$(M_TAGS)" "--tags"
+  !insertmacro VERB "Software\Classes\${CLS}\shell\AudioForge" "4ident" "$(M_ID)" "--identify"
 !macroend
 !macro UNMENU CLS
   DeleteRegKey HKLM "Software\Classes\${CLS}\shell\AudioForge"

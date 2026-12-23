@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QSc
                              QWidget)
 
 from . import store, theme
+from .dialogs import KeyDialog
 from .config import CHANNEL, REPO, VERSION
 from .i18n import tr as _
 from .pages import Page
@@ -14,7 +15,7 @@ from .widgets import Flow, button, card, label
 
 KEYS = [("Z  X  C  V  B", "Předchozí, přehrát, pauza, stop, další (jako ve Winampu)"), ("Mezerník", "Přehrát nebo pozastavit"),
         ("← →", "Přetočit o 5 sekund"), ("+ −", "Hlasitost"), ("J", "Skočit na skladbu"), ("L", "Otevřít soubory"),
-        ("S / R", "Náhodně / opakovat"), ("M", "Mixnout teď"), ("Q W E / I O P", "DJ pult: cue, přehrát, sync decku A / B"), ("F11", "Vizualizace na celou obrazovku"), ("Ctrl+W", "Klasické okno")]
+        ("S / R", "Náhodně / opakovat"), ("M", "Mixnout teď"), ("Q W E / I O P", "DJ pult: cue, přehrát, sync decku A / B"), ("T", "Text skladby"), ("F11", "Vizualizace na celou obrazovku"), ("Ctrl+W", "Klasické okno")]
 
 
 class SettingsPage(Page):
@@ -77,6 +78,17 @@ class SettingsPage(Page):
         check(b, _("Oznámit novou skladbu, když je okno schované"), "notify")
         check(b, _("Po spuštění pokračovat tam, kde jsem skončil"), "resume")
         check(b, _("Stahovat loga rádií"), "radio_logos")
+        b = box(_("Texty skladeb"))
+        check(b, _("Hledat texty na internetu (LRCLIB)"), "lyrics_net")
+        b.addWidget(label(_("Nejdřív se použije soubor .lrc vedle skladby a text ve značkách. Do databáze se posílá jen interpret, "
+                            "název, album a délka."), "Muted", True))
+        b = box(_("Rozpoznávání hudby"))
+        au = QCheckBox(_("Po načtení knihovny samo doplnit značky skladbám, které je nemají"))
+        au.setChecked(store.get("acoustid")["auto"])
+        au.toggled.connect(lambda x: (store.get("acoustid").update(auto=x), store.save()))
+        b.addWidget(au)
+        b.addWidget(label(_("Zapíší se jen jisté shody (nad 90 %) a jen tam, kde interpret nebo název chybí."), "Muted", True))
+        b.addLayout(Flow(button(_("Klíče AcoustID"), "settings", lambda: KeyDialog(self).exec())))
         b = box(_("Nahrávání rádia"))
         self.dir = label(out_dir(), "Muted", True)
         b.addWidget(self.dir)
@@ -98,7 +110,7 @@ class SettingsPage(Page):
         t = QVBoxLayout()
         t.addWidget(label(f"AudioForge {VERSION} {CHANNEL}".strip(), "H2"))
         t.addWidget(label(_("Přehrávač hudby a rádií pro Linux a Windows. Marek Chromý, GPL-3.0."), "Muted", True))
-        t.addWidget(label(_("Stanice: radio-browser.info · Zvuk: ffmpeg · SoundCloud: yt-dlp"), "Muted", True))
+        t.addWidget(label(_("Stanice: radio-browser.info · Texty: LRCLIB · Značky: MusicBrainz, AcoustID · Zvuk: ffmpeg · SoundCloud: yt-dlp"), "Muted", True))
         a.addLayout(t, 1)
         a.addWidget(button("GitHub", "external", lambda: webbrowser.open(f"https://github.com/{REPO}")))
         v.addWidget(card(a))

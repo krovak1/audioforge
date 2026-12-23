@@ -4,7 +4,7 @@
 
 Přehrávač hudby a internetových rádií pro Linux a Windows 10/11. Modernizovaný Winamp ve vzhledu Strážce a Čističe. Čeština a angličtina podle systému.
 
-**Beta 0.2** – hlaste prosím chyby v [Issues](https://github.com/krovak1/audioforge/issues).
+**Verze 1.0** – hlaste prosím chyby v [Issues](https://github.com/krovak1/audioforge/issues).
 
 ![DJ pult](docs/dj-pult.png)
 
@@ -14,6 +14,8 @@ Přehrávač hudby a internetových rádií pro Linux a Windows 10/11. Modernizo
 - **Playlisty:** kolik chcete, M3U/M3U8/PLS, přetahování, řazení, hledání, duplicity.
 - **Knihovna podle ID3:** interpreti, alba, žánry, hledání bez háčků; editor značek včetně obalu a hromadných úprav.
 - **Rádia celého světa:** filtry podle země, žánru, jazyka, formátu a kvality, řazení, oblíbené, vlastní stanice.
+- **Texty skladeb:** běží s hudbou, klepnutí na řádek přetočí skladbu. Z `.lrc`, ze značek nebo z LRCLIB; jdou posunout, vyměnit a uložit.
+- **Rozpoznávání hudby:** doplní chybějící značky a obal podle zvuku (AcoustID) nebo podle názvu souboru (MusicBrainz).
 - **Nahrávání rádia do MP3:** rozdělí skladby, vyplní ID3 a běží i při poslechu něčeho jiného.
 - **Auto DJ:** pozná tempo, doby a tóninu, srovná rytmus, prohodí basy a skladby smíchá. Umí i seřadit playlist.
 - **DJ pult:** dva virtuální gramofony se scratchem, sync, smyčky, cue body, efekty, poslech do sluchátek a záznam setu.
@@ -32,7 +34,7 @@ Balíčky jsou v [Releases](https://github.com/krovak1/audioforge/releases).
 | Fedora | `sudo dnf install ./audioforge-*.rpm` |
 | Debian, Ubuntu, Kubuntu | `sudo apt install ./audioforge_*.deb` |
 | Arch, Manjaro | `sudo pacman -U audioforge-*.pkg.tar.zst` |
-| Windows | `AudioForge-*-setup.exe`, nebo portable zip |
+| Windows | `AudioForge-*-setup.exe`, nebo bez instalace `AudioForge-*-portable.exe` (nastavení si drží ve složce vedle sebe) |
 
 ## Last.fm
 
@@ -59,3 +61,12 @@ Používá modul [yt-dlp](https://github.com/yt-dlp/yt-dlp). Když SoundCloud n�
 `./build.sh` (Linux) nebo `build.bat` (Windows). `./nahraj na git.sh release` nahraje kód a GitHub Actions sestaví všechny balíčky.
 
 Nahrávky z rádií si dělejte jen pro vlastní potřebu. Licence GPL-3.0-or-later.
+
+## Rozpoznávání podle zvuku
+
+Bez nastavení se hledá podle názvu souboru a délky. Pro rozpoznání podle zvuku jsou potřeba dva klíče zdarma:
+
+1. Klíč aplikace: [acoustid.org/new-application](https://acoustid.org/new-application). Autor sestavení ho může zapsat do `ACOUSTID_KEY` v `audioforge_app/config.py`, pak ho uživatelé nezadávají.
+2. Osobní klíč: [acoustid.org/api-key](https://acoustid.org/api-key). AcoustID ho vyžaduje od 1. ledna 2027 po každém uživateli.
+
+Oba se zadávají v Nastavení → Rozpoznávání hudby. Odesílá se jen otisk a délka skladby.

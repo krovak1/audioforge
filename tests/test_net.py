@@ -251,4 +251,172 @@ def test_onedrive():
     assert not store.get_secret("od-" + acc["id"])
 
 
+def test_identify():
+    from audioforge_app import config, identify, library
+    import gzip
+    import json
+    R1, RG = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+    st = {"code": None, "q": [], "busy": 1}
+    rels = [{"title": "Best Of", "status": "Official", "date": "2001", "release-group": {"id": "x", "primary-type": "Album", "secondary-types": ["Compilation"]}},
+            {"title": "Prázdniny na Zemi", "status": "Official", "date": "1980-05", "artist-credit": [{"name": "Olympic"}],
+             "release-group": {"id": RG, "primary-type": "Album", "secondary-types": [], "first-release-date": "1980"}, "media": []}]
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def out(self, b, code=200):
+            b = b if isinstance(b, bytes) else json.dumps(b).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_POST(self):
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(gzip.decompress(self.rfile.read(int(self.headers["Content-Length"]))).decode()).items()}
+            st["q"].append(q)
+            if st["code"]:
+                return self.out({"status": "error", "error": {"code": st["code"], "message": "x"}}, 400)
+            return self.out({"status": "ok", "results": [{"score": .97, "id": "a", "recordings": [
+                {"id": "zzz", "title": "Jasna zprava (live)", "duration": 500, "artists": [{"name": "Olympic"}]},
+                {"id": R1, "title": "Jasná zpráva", "duration": 20, "artists": [{"name": "Olympic", "joinphrase": " & "}, {"name": "Host"}]}]}]})
+
+        def do_GET(self):
+            assert "AudioForge/" in self.headers["User-Agent"] and "http" in self.headers["User-Agent"]
+            u = urllib.parse.urlsplit(self.path)
+            if st["busy"]:
+                st["busy"] -= 1
+                return self.out({}, 503)
+            if u.path.endswith("front-500"):
+                return self.out(b"\xff\xd8obal" if RG in u.path else b"", 200 if RG in u.path else 404)
+            if u.path.endswith("/recording"):
+                q = urllib.parse.parse_qs(u.query)["query"][0]
+                r = {"id": R1, "score": 100, "title": "Jasná zpráva", "length": 20000, "artist-credit": [{"name": "Olympic"}],
+                     "releases": [{**rels[1], "media": [{"position": 1, "track": [{"id": "t", "number": "3", "title": "Jasná zpráva"}]}]}]}
+                return self.out({"recordings": [r] if "Jasn" in q and "Olympic" in q else []})
+            assert R1 in u.path
+            return self.out({"id": R1, "title": "Jasná zpráva", "length": 20000, "artist-credit": [{"name": "Olympic", "joinphrase": " & "}, {"name": "Host"}],
+                             "genres": [{"name": "rock", "count": 5}, {"name": "pop", "count": 1}],
+                             "releases": [rels[0], {**rels[1], "media": [{"position": 1, "tracks": [{"position": 4, "number": "A4"}]}]}]})
+    b = f"http://127.0.0.1:{serve(H)}/"
+    identify.ACOUSTID, identify.MB, identify.COVERS = b + "lookup", b + "ws/2/", b + "rg/"
+    identify._mb.gap = identify._ac.gap = 0
+    # bez klíče: podle názvu souboru
+    p = tone("id/02 - Olympic - Jasna zprava (Official Video).mp3", 20)
+    r = identify.identify(p)
+    assert (r["title"], r["artist"], r["album"], r["year"], r["trackno"], r["how"]) == \
+        ("Jasná zpráva", "Olympic", "Prázdniny na Zemi", "1980", 3, "name") and r["score"] > .9, r
+    assert identify.identify(tone("id/Track 07.mp3", 5)) is None           # nic neříkající název se nehádá
+    # s klíčem: podle zvuku
+    config.ACOUSTID_KEY = "app"
+    store.get("acoustid")["user"] = "me"
+    x = tone("id/Track 08.mp3", 20)
+    r = identify.identify(x)
+    assert (r["title"], r["artist"], r["album"], r["trackno"], r["genre"], r["how"]) == \
+        ("Jasná zpráva", "Olympic & Host", "Prázdniny na Zemi", 4, "Rock", "sound"), r
+    q = st["q"][-1]
+    assert q["client"] == "app" and q["user"] == "me" and q["duration"] == "20" and len(q["fingerprint"]) > 50
+    # zápis nepřepíše, co v souboru je
+    tags.write(x, {"album": "Moje album"})
+    library.scan([os.path.join(TMP, "id")])
+    assert {os.path.basename(t.path) for t in library.bare()} >= {"Track 08.mp3"}
+    assert identify.apply(x, r)
+    t = tags.read(x)
+    assert (t.title, t.artist, t.album, t.year, t.bare) == ("Jasná zpráva", "Olympic & Host", "Moje album", "1980", False)
+    assert tags.embedded_cover(x) == b"\xff\xd8obal"
+    assert not identify.apply(x, r)
+    assert identify.apply(x, r, overwrite=True) and tags.read(x).album == "Prázdniny na Zemi"
+    library.refresh([x])
+    assert "Track 08.mp3" not in {os.path.basename(t.path) for t in library.bare()}
+    # od roku 2027 bez osobního klíče: srozumitelná chyba, ale podle názvu se hledá dál
+    st["code"] = 21
+    assert identify.identify(p)["how"] == "name"
+    try:
+        identify.identify(tone("id/Track 09.mp3", 5))
+        raise SystemExit("měla být chyba")
+    except identify.IdentifyError as e:
+        assert str(e) == "user", e
+
+
+def test_lyrics():
+    from audioforge_app import lyrics
+    import json
+    import mutagen
+    from mutagen.id3 import ID3, SYLT, USLT
+    L = lyrics.parse("[ar:x]\n[offset:500]\n[00:03.50][00:01.5]opakuje <00:01.60>se\n[00:02:25]druhý\n[01:00]\n")
+    assert L == [(1.0, "opakuje se"), (1.75, "druhý"), (3.0, "opakuje se"), (59.5, "")], L
+    assert lyrics.parse("\n\nprvní\n\n[Refrén]\ndruhý\n") == [(None, "první"), (None, ""), (None, "[Refrén]"), (None, "druhý")]
+    y = lyrics.Lyrics(L)
+    assert [y.at(x) for x in (0, 1, 1.8, 10, 99)] == [-1, 0, 1, 2, 3]
+    y.shift = .5
+    assert y.at(.5) == 0 and lyrics.parse(y.lrc())[0] == (.5, "opakuje se")
+    assert lyrics.parse(lyrics.Lyrics([(59.999, "a")]).lrc()) == [(60.0, "a")]
+    st = {"n": [], "busy": 1}
+    row = {"id": 1, "trackName": "Moje píseň", "artistName": "Někdo", "albumName": "Deska", "duration": 200, "instrumental": False,
+           "plainLyrics": "řádek a\nřádek b", "syncedLyrics": "[00:01.00] řádek a\n[00:02.00] řádek b"}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            u = urllib.parse.urlsplit(self.path)
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            st["n"].append((u.path, q))
+            code, o = 200, None
+            assert "AudioForge/" in self.headers["User-Agent"]
+            if st["busy"]:
+                st["busy"] -= 1
+                code, o = 503, {}
+            elif u.path.endswith("/get"):
+                ok = q["track_name"] == "Moje píseň" and abs(int(q.get("duration", 200)) - 200) <= 2
+                code, o = (200, row) if ok else (404, {"name": "TrackNotFound"})
+                if q["track_name"] == "Beze slov":
+                    code, o = 200, {**row, "instrumental": True, "plainLyrics": None, "syncedLyrics": None}
+            else:
+                o = [{**row, "artistName": "Úplně jiný", "trackName": "Moje píseň"}, row] if "Moje" in q["track_name"] else []
+            b = json.dumps(o).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+    lyrics.API = f"http://127.0.0.1:{serve(H)}/"
+    r = lyrics.find("", "Někdo", "Moje píseň", "Deska", 201)
+    assert r.synced and r.lines[1] == (2.0, "řádek b") and r.source == "lrclib"
+    n = len(st["n"])
+    lyrics.set_shift("Někdo", "Moje píseň", -.5)
+    assert lyrics.find("", "NĚKDO", "moje píseň").shift == -.5 and len(st["n"]) == n        # podruhé z disku
+    r = lyrics.find("", "Někdo", "Moje píseň (Official Video)", "", 240)                    # jiná délka: text bez časů
+    assert not r.synced and [s for _t, s in r.lines] == ["řádek a", "řádek b"]
+    assert lyrics.find("", "Někdo", "Neznámá", "", 100) is None
+    n = len(st["n"])
+    assert lyrics.find("", "Někdo", "Neznámá", "", 100) is None and len(st["n"]) == n
+    r = lyrics.find("", "Někdo", "Beze slov")
+    assert r.instrumental and not r.lines
+    assert lyrics.find("", "", "Moje píseň") is None and lyrics.find("", "X", "Y", net_ok=False) is None and len(st["n"]) == n + 1
+    # ze souboru: značky, potom .lrc vedle, nakonec ručně vybraný text
+    p = tone("ly/a.mp3", 3)
+    g = ID3()
+    g.add(USLT(encoding=3, lang="ces", desc="", text="ze značky"))
+    g.save(p)
+    assert lyrics.find(p, "A", "B", net_ok=False).lines == [(None, "ze značky")]
+    g.add(SYLT(encoding=3, lang="ces", format=2, type=1, desc="", text=[("raz", 500), ("dva", 1500)]))
+    g.save(p)
+    assert lyrics.find(p, "A", "B", net_ok=False).lines == [(.5, "raz"), (1.5, "dva")]
+    tags.write(p, {"title": "B"})
+    assert lyrics.embedded(p).synced                                                       # editor značek text nesmaže
+    fl = tone("ly/b.flac", 3)
+    f = mutagen.File(fl)
+    f["lyrics"] = "[00:01.00]flac"
+    f.save()
+    assert lyrics.find(fl, "A", "C", net_ok=False).lines == [(1.0, "flac")]
+    with open(lyrics.sidecar(p), "wb") as h:
+        h.write("[00:01.00]žluťoučký".encode("cp1250"))
+    assert lyrics.find(p, "A", "B", net_ok=False).lines == [(1.0, "žluťoučký")]
+    lyrics.pick("A", "B", lyrics.search("Někdo", "Moje")[1][2])
+    assert lyrics.find(p, "A", "B", net_ok=False).lines[0][1] == "řádek a"
+    lyrics.saved("A", "B")
+    assert lyrics.find(p, "A", "B", net_ok=False).source == "lrc"
+
+
 run(globals())

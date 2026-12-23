@@ -1,6 +1,6 @@
 """Konstanty aplikace."""
-VERSION = "0.2.0"
-CHANNEL = "beta"          # u ostrého vydání nechat prázdné
+VERSION = "1.0.0"
+CHANNEL = ""          # u ostrého vydání nechat prázdné
 APP_NAME = "AudioForge"
 APP_ID = "audioforge"
 REPO = "krovak1/audioforge"
@@ -10,3 +10,7 @@ UA = f"AudioForge/{VERSION} (+https://github.com/{REPO})"
 # Když je vyplníte tady, uživatelé se jen přihlásí a žádný klíč neřeší.
 LASTFM_KEY = ""
 LASTFM_SECRET = ""
+
+# Klíč aplikace pro rozpoznávání hudby (zdarma pro nekomerční aplikace: https://acoustid.org/new-application).
+# Není tajný. Každý uživatel si k němu přidá svůj osobní klíč, ten je od 1. 1. 2027 povinný.
+ACOUSTID_KEY = ""

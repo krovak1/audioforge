@@ -1,0 +1,261 @@
+"""Rozpoznání hudby a doplnění značek: otisk zvuku (Chromaprint/AcoustID) a databáze MusicBrainz. Bez Qt.
+
+Bez klíče AcoustID se hledá podle názvu souboru a délky, na to žádný klíč není potřeba.
+"""
+import difflib
+import gzip
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from . import config, store, tags
+from .library import fold
+from .streams import NOWIN, ffmpeg
+
+ACOUSTID = "https://api.acoustid.org/v2/lookup"
+MB = "https://musicbrainz.org/ws/2/"
+COVERS = "https://coverartarchive.org/release-group/"
+AUTO = .9           # od téhle jistoty se výsledek zaškrtne sám
+JUNK = re.compile(r"\s*[\(\[](official|lyrics?|audio|video|hd|hq|4k|remaster(ed)?|full|visuali[sz]er|clip)[^\)\]]*[\)\]]"
+                  r"|\s*\b(www\.\S+|\d{2,3} ?kbps)\b", re.I)
+
+
+class IdentifyError(Exception):
+    pass
+
+
+class _Limiter:
+    """Databáze jsou zdarma, když se neptáme častěji, než povolují."""
+    def __init__(self, gap):
+        self.gap, self.t, self.lock = gap, 0.0, threading.Lock()
+
+    def wait(self):
+        with self.lock:
+            d = self.t + self.gap - time.monotonic()
+            if d > 0:
+                time.sleep(d)
+            self.t = time.monotonic()
+
+
+_mb, _ac = _Limiter(1.1), _Limiter(.4)
+
+
+def keys():
+    c = store.get("acoustid")
+    return (c["app"] or config.ACOUSTID_KEY).strip(), c["user"].strip()
+
+
+def by_sound():
+    """Jde rozpoznávat podle zvuku? Osobní klíč je od 1. 1. 2027 povinný."""
+    return bool(keys()[0])
+
+
+def _fetch(req, limit, tries=3):
+    for i in range(tries):
+        limit.wait()
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                b = r.read(8_000_000)
+                return gzip.decompress(b) if r.headers.get("Content-Encoding") == "gzip" else b
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 503) and i + 1 < tries:
+                time.sleep(2 * (i + 1))
+                continue
+            if e.code == 404:
+                return None
+            raise IdentifyError(_message(e)) from e
+        except OSError as e:
+            if i + 1 == tries:
+                raise IdentifyError(str(getattr(e, "reason", e))) from e
+    return None
+
+
+def _message(e):
+    try:
+        d = json.loads(e.read(20_000))
+        x = d.get("error") or {}
+        if isinstance(x, dict):
+            return {4: "key", 6: "key", 21: "user", 5: "key"}.get(x.get("code"), x.get("message") or f"HTTP {e.code}")
+    except (ValueError, OSError, AttributeError):
+        pass
+    return f"HTTP {e.code}"
+
+
+def fingerprint(path):
+    """(délka v s, otisk prvních dvou minut)"""
+    dur = tags.read(path).duration
+    r = subprocess.run([ffmpeg(), "-nostdin", "-v", "error", "-i", path, "-map", "0:a:0", "-t", "120", "-ac", "2", "-ar", "44100",
+                        "-f", "chromaprint", "-fp_format", "base64", "pipe:1"], capture_output=True, timeout=120, **NOWIN)
+    fp = r.stdout.decode("ascii", "ignore").strip()
+    if (r.returncode or not fp) and shutil.which("fpcalc"):       # ffmpeg bez podpory otisků
+        r = subprocess.run(["fpcalc", "-json", path], capture_output=True, timeout=120, **NOWIN)
+        try:
+            d = json.loads(r.stdout)
+            fp, dur = d["fingerprint"], dur or d["duration"]
+        except (ValueError, KeyError):
+            fp = ""
+    if not fp:
+        raise IdentifyError("fingerprint")
+    return dur, fp
+
+
+def _credit(a):
+    return "".join((x.get("name") or (x.get("artist") or {}).get("name", "")) + (x.get("joinphrase") or "") for x in a or []).strip()
+
+
+def lookup(dur, fp):
+    """[(skóre, id nahrávky, název, interpret)] podle otisku."""
+    app, user = keys()
+    q = {"client": app, "duration": int(round(dur)), "fingerprint": fp, "meta": "recordings", "format": "json"}
+    if user:
+        q["user"] = user
+    req = urllib.request.Request(ACOUSTID, data=gzip.compress(urllib.parse.urlencode(q).encode()), headers={
+        "User-Agent": config.UA, "Content-Encoding": "gzip", "Content-Type": "application/x-www-form-urlencoded"})
+    d = json.loads(_fetch(req, _ac) or b"{}")
+    if d.get("status") != "ok":
+        c = (d.get("error") or {}).get("code")
+        raise IdentifyError({4: "key", 6: "key", 21: "user"}.get(c, (d.get("error") or {}).get("message", "AcoustID")))
+    out = []
+    for r in d.get("results") or []:
+        for x in r.get("recordings") or []:
+            if x.get("title"):
+                gap = abs((x.get("duration") or dur) - dur)
+                arts = x.get("artists") or []
+                out.append((float(r.get("score") or 0) - min(.3, gap / 60), x["id"], x["title"],
+                            "".join(a.get("name", "") + (a.get("joinphrase") or ("" if i == len(arts) - 1 else ", "))
+                                    for i, a in enumerate(arts)).strip()))
+    return sorted(out, key=lambda t: -t[0])
+
+
+def _mbget(path, **q):
+    q["fmt"] = "json"
+    b = _fetch(urllib.request.Request(MB + path + "?" + urllib.parse.urlencode(q), headers={"User-Agent": config.UA}), _mb)
+    return json.loads(b) if b else {}
+
+
+def _release(rec):
+    """Nejvhodnější album nahrávky: řadové album, potom EP a singl; výběry a koncerty až nakonec; nejstarší vydání."""
+    best = None
+    for r in rec.get("releases") or []:
+        g = r.get("release-group") or {}
+        sec = g.get("secondary-types") or []
+        rank = ({"Album": 0, "EP": 1, "Single": 2}.get(g.get("primary-type"), 3) + (4 if sec else 0)
+                + (2 if r.get("status") not in (None, "Official") else 0))
+        va = _credit(r.get("artist-credit")).lower() == "various artists"
+        k = (rank + (3 if va else 0), (r.get("date") or "9999")[:4], r.get("date") or "9999")
+        if best is None or k < best[0]:
+            best = (k, r)
+    return best[1] if best else None
+
+
+def _result(rec, score, how):
+    art = _credit(rec.get("artist-credit"))
+    out = {"title": rec.get("title", ""), "artist": art, "album": "", "albumartist": "", "year": "", "trackno": 0, "genre": "",
+           "rg": "", "score": round(max(0.0, min(1.0, score)), 2), "how": how}
+    r = _release(rec)
+    if r:
+        g = r.get("release-group") or {}
+        out.update(album=r.get("title", ""), rg=g.get("id", ""),
+                   year=(g.get("first-release-date") or r.get("date") or rec.get("first-release-date") or "")[:4],
+                   albumartist=_credit(r.get("artist-credit")) or art)
+        for m in r.get("media") or []:
+            for t in m.get("tracks") or m.get("track") or []:
+                n = re.match(r"\d+", str(t.get("position") or t.get("number") or ""))
+                if n and (not t.get("recording") or t["recording"].get("id") == rec.get("id")):
+                    out["trackno"] = out["trackno"] or int(n.group())
+    gs = sorted(rec.get("genres") or rec.get("tags") or [], key=lambda x: -(x.get("count") or 0))
+    if gs:
+        out["genre"] = gs[0]["name"].capitalize()
+    return out
+
+
+def _alike(a, b):
+    a, b = (re.sub(r"[^\w]+", " ", fold(x)).strip() for x in (a, b))
+    if not a or not b:
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _esc(s):
+    return re.sub(r'([+\-&|!(){}\[\]^"~*?:\\/])', r"\\\1", s)
+
+
+def by_name(t):
+    """Hledání podle názvu souboru (nebo neúplných značek) a délky."""
+    title, artist = JUNK.sub("", t.title).strip(), JUNK.sub("", t.artist).strip()
+    if not title or re.fullmatch(r"(track|stopa|skladba|audiotrack)? ?\d*", title, re.I):
+        return None
+    q = f'recording:"{_esc(title)}"'
+    if artist:
+        q += f' AND artist:"{_esc(artist)}"'
+    recs = _mbget("recording", query=q, limit=12).get("recordings") or []
+    if not recs and artist:         # „Skladba - Interpret“ obráceně
+        title, artist = artist, title
+        recs = _mbget("recording", query=f'recording:"{_esc(title)}" AND artist:"{_esc(artist)}"', limit=12).get("recordings") or []
+    best = None
+    for r in recs:
+        s = _alike(title, r.get("title", "")) * .5
+        s += (_alike(artist, _credit(r.get("artist-credit"))) if artist else .35) * .5
+        gap = abs(r["length"] / 1000 - t.duration) if r.get("length") and t.duration else 8
+        s -= min(.45, max(0, gap - 3) / 40)
+        if best is None or s > best[0] + 1e-9:
+            best = (s, r)
+    return _result(best[1], best[0], "name") if best and best[0] > .45 else None
+
+
+def identify(path, t=None):
+    """Návrh značek, nebo None. Klíče: title, artist, album, albumartist, year, trackno, genre, rg, score, how."""
+    t = t or tags.read(path)
+    err = None
+    if by_sound():
+        try:
+            dur, fp = fingerprint(path)
+            hits = lookup(dur, fp)
+            if hits:
+                top = [h for h in hits if h[0] > hits[0][0] - .02]
+                h = max(top, key=lambda h: _alike(t.title, h[2]) + _alike(t.artist, h[3]))   # stejně dobré: rozhodne název
+                rec = _mbget("recording/" + h[1], inc="artist-credits+releases+release-groups+media+genres")
+                if rec.get("title"):
+                    return _result(rec, h[0], "sound")
+                return {"title": h[2], "artist": h[3], "album": "", "albumartist": "", "year": "", "trackno": 0, "genre": "",
+                        "rg": "", "score": round(h[0], 2), "how": "sound"}
+        except IdentifyError as e:
+            err = e
+    r = by_name(t)
+    if r is None and err is not None:
+        raise err
+    return r
+
+
+def cover(rg):
+    """Obal alba z Cover Art Archive."""
+    if not re.fullmatch(r"[0-9a-f-]{36}", rg or ""):
+        return None
+    try:
+        b = _fetch(urllib.request.Request(COVERS + rg + "/front-500", headers={"User-Agent": config.UA}), _mb)
+    except IdentifyError:
+        return None
+    return b if b and (b[:2] == b"\xff\xd8" or b[:4] == b"\x89PNG") else None
+
+
+def apply(path, r, overwrite=False, with_cover=True, cov=None):
+    """Zapíše návrh. Bez overwrite doplní jen to, co v souboru chybí."""
+    have = tags.raw(path)
+    vals = {k: r.get(k) for k in ("title", "artist", "album", "albumartist", "year", "trackno", "genre") if r.get(k)}
+    if not overwrite:
+        vals = {k: v for k, v in vals.items() if not have.get(k)}
+    c = None
+    if with_cover and (overwrite or not tags.embedded_cover(path)):
+        c = cov if cov is not None else cover(r.get("rg"))
+    if vals or c:
+        st = os.stat(path)
+        tags.write(path, vals, c or None)
+        os.utime(path, (st.st_atime, time.time()))
+    return bool(vals or c)

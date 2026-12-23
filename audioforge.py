@@ -21,6 +21,7 @@ def main():
     g.add_argument("--play", action="store_const", dest="mode", const="play", help="přehrát (výchozí)")
     g.add_argument("--enqueue", action="store_const", dest="mode", const="enqueue", help="přidat do playlistu")
     g.add_argument("--tags", action="store_const", dest="mode", const="tags", help="upravit značky")
+    g.add_argument("--identify", action="store_const", dest="mode", const="identify", help="rozpoznat hudbu a doplnit značky")
     for k, m in (("toggle", "PlayPause"), ("next", "Next"), ("prev", "Previous"), ("stop", "Stop")):
         g.add_argument("--" + k, action="store_const", dest="mode", const=m)
     ap.add_argument("--selftest", action="store_true", help=argparse.SUPPRESS)

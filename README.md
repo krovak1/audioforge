@@ -4,9 +4,11 @@
 
 Music and internet radio player for Linux and Windows 10/11 – a modern take on Winamp. English and Czech. [Česky](README.cs.md)
 
-**Beta 0.2** – please report bugs in [Issues](https://github.com/krovak1/audioforge/issues).
+**Version 1.0** – please report bugs in [Issues](https://github.com/krovak1/audioforge/issues).
 
 - Plays MP3, FLAC, OGG, Opus, M4A, WAV, WMA, APE and more; gapless, crossfade, ReplayGain
+- Synced lyrics from `.lrc` files, tags or LRCLIB; click a line to seek
+- Music recognition: fills in missing tags and covers by sound (AcoustID, free key) or by file name (MusicBrainz, no key)
 - Playlists (M3U, M3U8, PLS) and an ID3 library with a tag and cover editor
 - Radio stations from around the world with filters and sorting, recording to tagged MP3 tracks
 - Auto DJ: detects tempo, beats and key, matches the beat, swaps the bass and mixes

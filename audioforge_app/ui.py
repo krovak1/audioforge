@@ -13,11 +13,12 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QHBoxLa
 from . import i18n, library, lastfm, player, playlistio, skins, soundcloud, store, tags, theme, workers
 from .classic import ClassicWindow
 from .config import APP_NAME, CHANNEL, VERSION
-from .dialogs import JumpDialog, TagDialog
+from .dialogs import IdentifyDialog, JumpDialog, TagDialog
 from .dj_page import DjConsole
 from .i18n import tr as _
 from .mpris import Mpris, WinKeys
 from .pages import (CloudPage, DjPage, EqPage, LastfmPage, LibraryPage, PlaylistPage, SkinsPage, SoundCloudPage, VisPage)
+from .lyrics_page import LyricsPage
 from .radio_page import RadioPage
 from .settings_page import SettingsPage
 from .tracktable import playlist_dir, styled_menu
@@ -241,6 +242,7 @@ class MainWindow(QMainWindow):
                 ("radio", _("Rádia"), "radio", RadioPage), ("sc", "SoundCloud", "waves", SoundCloudPage),
                 ("cloud", _("Cloud"), "cloud", CloudPage), ("dj", "Auto DJ", "disc", DjPage),
                 ("mix", _("DJ pult"), "turn", DjConsole), ("eq", _("Ekvalizér"), "eq", EqPage), ("vis", _("Vizualizace"), "eye", VisPage),
+                ("text", _("Texty"), "lyrics", LyricsPage),
                 ("lastfm", "Last.fm", "scrob", LastfmPage), ("skins", _("Skiny"), "palette", SkinsPage),
                 ("set", _("Nastavení"), "settings", SettingsPage))):
             if key == "set":
@@ -373,6 +375,7 @@ class MainWindow(QMainWindow):
         big = self.pages["vis"].vis
         if big.isVisible():
             big.step(dt)
+        self.pages["text"].step(dt)
         if not self.isVisible() or self.isMinimized():
             return
         self.deck.lcd.step(dt)
@@ -445,6 +448,7 @@ class MainWindow(QMainWindow):
             m.append(("turn", _("Do DJ pultu"), [(None, f"Deck {n}", lambda i=i: self.to_deck(i, ts[0])) for i, n in enumerate("AB")]))
         if files:
             m += [("edit", _("Upravit značky (ID3)…"), lambda: self.edit_tags(files)),
+                  ("search", _("Rozpoznat a doplnit značky…"), lambda: self.identify(files)),
                   ("folder", _("Otevřít složku"), lambda: open_folder_of(files[0].path))]
         if where == "playlist":
             m += [None, ("x", _("Odebrat z playlistu"), lambda: self.pl.remove(ts))]
@@ -456,8 +460,18 @@ class MainWindow(QMainWindow):
 
     def edit_tags(self, ts):
         d = TagDialog(self, ts)
-        if d.exec() and d.done_paths:
-            ch = set(d.done_paths)
+        if d.exec():
+            self.tags_changed(d.done_paths)
+
+    def identify(self, ts):
+        d = IdentifyDialog(self, ts[:500])
+        if d.exec():
+            self.tags_changed(d.done_paths)
+
+    def tags_changed(self, paths):
+        """Přečte znovu značky změněných souborů všude, kde se ukazují."""
+        if paths:
+            ch = set(paths)
             for t in self.pl.items:
                 if t.path in ch:
                     t.tagged = False
@@ -632,7 +646,7 @@ class MainWindow(QMainWindow):
                       ("M", self.pl.mix_now), ("Left", lambda: self.pl.seek(self.pl.position() - 5)),
                       ("Right", lambda: self.pl.seek(self.pl.position() + 5)),
                       ("+", lambda: d.vol.setValue(store.get("volume") + 4)), ("-", lambda: d.vol.setValue(store.get("volume") - 4)),
-                      ("F11", lambda: self.pages["vis"].full())):
+                      ("T", self.show_lyrics), ("F11", lambda: self.pages["vis"].full())):
             key(k, fn)
         QShortcut(QKeySequence("Ctrl+W"), self).activated.connect(self.to_classic)
         QShortcut(QKeySequence("Ctrl+W"), self.classic).activated.connect(self.to_modern)
@@ -646,6 +660,11 @@ class MainWindow(QMainWindow):
         # na DJ pultu by mezerník a spol. pustily běžný přehrávač do setu
         if not isinstance(QApplication.focusWidget(), QLineEdit) and not self.pages["mix"].isVisible():
             fn()
+
+    def show_lyrics(self):
+        if self.classic.isVisible():
+            self.to_modern()
+        self.go("text")
 
     def jump(self):
         JumpDialog(self if self.isVisible() else self.classic, self.pl).exec()
@@ -669,12 +688,12 @@ class MainWindow(QMainWindow):
         if not ps:
             return
         ps = sorted(dict.fromkeys(ps), key=str.lower) if len(ps) > 1 else ps
-        if mode == "tags":
+        if mode in ("tags", "identify"):
             def done(ts):
                 ts = [t for t in ts if t.kind == "file"][:2000]
                 if ts:
                     self.show_up()
-                    self.edit_tags(ts)
+                    self.edit_tags(ts) if mode == "tags" else self.identify(ts)
 
             def job():
                 return [tags.read(t.path) if t.kind == "file" else t for t in player.collect(ps)]

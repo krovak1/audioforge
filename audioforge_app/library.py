@@ -6,7 +6,7 @@ import unicodedata
 from . import store, tags
 from .tags import Track
 
-COLS = ("path", "title", "artist", "album", "albumartist", "duration", "trackno", "discno", "year", "genre", "gain")
+COLS = ("path", "title", "artist", "album", "albumartist", "duration", "trackno", "discno", "year", "genre", "gain", "bare")
 
 
 def fold(s):
@@ -19,7 +19,11 @@ def connect():
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("""CREATE TABLE IF NOT EXISTS tracks(path TEXT PRIMARY KEY, title TEXT, artist TEXT, album TEXT,
         albumartist TEXT, duration REAL, trackno INT, discno INT, year TEXT, genre TEXT, gain REAL,
-        mtime REAL, size INT, search TEXT, added REAL DEFAULT (strftime('%s','now')), plays INT DEFAULT 0)""")
+        mtime REAL, size INT, search TEXT, added REAL DEFAULT (strftime('%s','now')), plays INT DEFAULT 0, bare INT DEFAULT 0)""")
+    if "bare" not in [r[1] for r in db.execute("PRAGMA table_info(tracks)")]:
+        db.execute("ALTER TABLE tracks ADD COLUMN bare INT DEFAULT 0")
+        db.execute("UPDATE tracks SET mtime=0")         # starší knihovna: při příštím skenu se značky přečtou znovu
+        db.commit()
     return db
 
 
@@ -135,6 +139,16 @@ def groups(col, q="", artist=None, genre=None):
     try:
         r = db.execute(f"SELECT {c},COUNT(*) FROM tracks WHERE {w} GROUP BY {c}", a).fetchall()
         return sorted(((x or "", n) for x, n in r), key=lambda t: (not t[0], fold(t[0])))
+    finally:
+        db.close()
+
+
+def bare():
+    """Skladby, kterým v souboru chybí interpret nebo název."""
+    db = connect()
+    try:
+        return [Track(**dict(zip(COLS, r)), tagged=True) for r in
+                db.execute(f"SELECT {','.join(COLS)} FROM tracks WHERE bare=1 ORDER BY path")]
     finally:
         db.close()
 

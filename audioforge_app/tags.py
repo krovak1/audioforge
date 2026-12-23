@@ -26,6 +26,7 @@ class Track:
     gain: float = None          # ReplayGain v dB
     cover: str = ""             # adresa obalu (rádio, SoundCloud)
     tagged: bool = False
+    bare: bool = False          # v souboru chybí interpret nebo název
     uid: str = field(default_factory=lambda: uuid.uuid4().hex, compare=False)
 
     def label(self):
@@ -101,9 +102,24 @@ def read(path, fobj=None):
         t.trackno = _num(_first(g, "tracknumber", "Track", "TRCK", "WM/TrackNumber"))
         t.discno = _num(_first(g, "discnumber", "Disc", "TPOS", "WM/PartOfSet"))
         t.gain = _gain(g)
+    t.bare = not (t.title and t.artist)
     if not t.title:
         t.title, t.artist, t.trackno = gt, t.artist or ga, t.trackno or gn
     return t
+
+
+def raw(path):
+    """Jen to, co je v souboru opravdu zapsané (bez odhadu z názvu)."""
+    t = read(path)
+    d = {k: getattr(t, k) for k in FIELDS}
+    if t.bare:
+        import mutagen
+        f = mutagen.File(path, easy=True)
+        g = f.tags if f is not None and f.tags is not None else {}
+        for k, names in (("title", ("title", "Title", "TIT2")), ("artist", ("artist", "Artist", "TPE1", "Author")),
+                         ("trackno", ("tracknumber", "Track", "TRCK"))):
+            d[k] = _first(g, *names)
+    return d
 
 
 def _gain(g):

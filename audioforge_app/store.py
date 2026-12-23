@@ -1,6 +1,7 @@
 """Nastavení (JSON), složky aplikace a hesla. Bez Qt."""
 import json
 import os
+import sys
 import threading
 
 WIN = os.name == "nt"
@@ -14,20 +15,39 @@ DEFAULTS = {
     "classic_eq": False, "classic_pl": True, "classic_smooth": True,
     "radio_fav": [], "radio_logos": True, "radio_filter": {}, "record_dir": "",
     "lastfm": {"key": "", "secret": "", "session": "", "user": "", "scrobble": True, "radio": False},
+    "acoustid": {"app": "", "user": "", "auto": False, "cover": True},
+    "lyrics_net": True, "lyrics_size": 100,
     "clouds": [], "dj": {"style": "auto", "beats": 16, "limit": 8, "play": 0, "smart": False, "phones": "", "sharp": True}, "last_index": -1, "last_pos": 0.0,
 }
 _cfg = None
 _lock = threading.RLock()
 
 
+def portable():
+    """Složka pro nastavení vedle AudioForge-…-portable.exe, jinak prázdné."""
+    if getattr(sys, "frozen", False) and "portable" in os.path.basename(sys.executable).lower():
+        d = os.path.join(os.path.dirname(sys.executable), "AudioForge-data")
+        try:
+            os.makedirs(d, exist_ok=True)
+            if os.access(d, os.W_OK):
+                return d
+        except OSError:         # třeba CD nebo zamčený disk
+            pass
+    return ""
+
+
 def conf_dir():
+    if portable():
+        return portable()
     if WIN:
         return os.path.join(os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming"), "AudioForge")
     return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "audioforge")
 
 
 def data_dir(*sub):
-    if WIN:
+    if portable():
+        d = portable()
+    elif WIN:
         d = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local"), "AudioForge")
     else:
         d = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "audioforge")

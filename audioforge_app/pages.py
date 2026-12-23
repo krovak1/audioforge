@@ -227,7 +227,7 @@ class LibraryPage(Page):
 
     def __init__(self, app):
         super().__init__(app, _("Knihovna"))
-        self.stop, self.busy, self.gen = False, False, 0
+        self.stop, self.busy, self.gen, self.tried = False, False, 0, set()
         self.q = search_box(_("Hledat interpreta, album, skladbu…"), self.reload)
         self.genre, self.order = QComboBox(), QComboBox()
         self.genre.setMinimumWidth(150)
@@ -237,6 +237,8 @@ class LibraryPage(Page):
         self.genre.activated.connect(lambda _i: self.reload())
         self.order.activated.connect(lambda _i: self.load_tracks())
         self.scanb = button(_("Aktualizovat"), "update", self.scan)
+        self.idb = button(_("Rozpoznat"), "search", self.identify, tip=_("Doplní značky skladbám, kterým chybí interpret nebo název"))
+        self.head.addWidget(self.idb)
         self.v.addLayout(Flow(button(_("Přidat složku"), "folder", self.add_root, "Primary"), self.scanb,
                               button(_("Složky"), "list", self.roots), None, self.genre, self.order, stretch=False))
         self.v.addWidget(self.q)
@@ -341,6 +343,40 @@ class LibraryPage(Page):
         library.remove_root(p)
         self.reload()
 
+    def identify(self):
+        ts = library.bare()
+        if ts:
+            self.app.identify(ts)
+        else:
+            self.app.toast(_("Všechny skladby v knihovně mají interpreta i název. Jiné rozpoznáte pravým tlačítkem."))
+
+    def auto_identify(self):
+        """Volitelně po skenu: doplní jen jisté shody a jen souborům bez značek."""
+        ts = [t for t in library.bare() if t.path not in self.tried][:200]
+        self.tried |= {t.path for t in ts}
+
+        def job():
+            from . import identify
+            ok = []
+            for t in ts:
+                if self.stop:
+                    break
+                try:
+                    r = identify.identify(t.path)
+                    if r and r["score"] >= identify.AUTO and identify.apply(t.path, r, with_cover=store.get("acoustid")["cover"]):
+                        ok.append(t.path)
+                except Exception:  # noqa: BLE001 – co nejde, zůstane beze změny
+                    pass
+            library.refresh(ok)
+            return ok
+
+        def done(ok):
+            if ok:
+                self.app.tags_changed(ok)
+                self.app.toast(_("Rozpoznáno a doplněno skladeb: {n}").format(n=len(ok)))
+        if ts:
+            workers.run(job, done, pool="serial")
+
     def scan(self, quiet=False):
         if self.busy or not store.get("library"):
             return None if self.busy or quiet else self.add_root()
@@ -357,6 +393,8 @@ class LibraryPage(Page):
             self.scanb.setEnabled(True)
             if self.loaded:
                 self.reload()
+            if store.get("acoustid")["auto"] and not isinstance(r, Exception):
+                self.auto_identify()
             if isinstance(r, tuple) and (r[1] or not quiet):
                 self.app.toast(_("Knihovna je aktuální, nových nebo změněných: {n}").format(n=r[1]))
             elif isinstance(r, Exception):

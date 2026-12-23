@@ -1,5 +1,5 @@
 @echo off
-rem AudioForge - sestaveni pro Windows: dist\AudioForge-X.Y.Z-portable.zip a dist\AudioForge-X.Y.Z-setup.exe
+rem AudioForge - sestaveni pro Windows: dist\AudioForge-X.Y.Z-portable.exe, -portable.zip a dist\AudioForge-X.Y.Z-setup.exe
 rem Potreba: Python 3.12+ (python.org) a NSIS pro instalator (winget install NSIS.NSIS).
 setlocal
 chcp 65001 >nul
@@ -15,6 +15,7 @@ if exist dist\AudioForge rmdir /s /q dist\AudioForge
 python -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging\windows\audioforge-win.spec || exit /b 1
 copy /y LICENSE dist\AudioForge\LICENSE.txt >nul
 python -c "import shutil;shutil.make_archive(r'dist\AudioForge-%VER%-portable','zip','dist','AudioForge')" || exit /b 1
+echo OK dist\AudioForge-%VER%-portable.exe
 echo OK dist\AudioForge-%VER%-portable.zip
 set NSIS=
 for %%p in ("%ProgramFiles(x86)%\NSIS\makensis.exe" "%ProgramFiles%\NSIS\makensis.exe") do if exist %%p set NSIS=%%p

@@ -1,4 +1,4 @@
-# PyInstaller: AudioForge.exe a ffmpeg.exe v jedné složce.
+# PyInstaller: AudioForge.exe a ffmpeg.exe v jedné složce (pro instalátor a zip) a přenosný program v jediném .exe.
 import os
 import re
 import shutil
@@ -30,5 +30,7 @@ a = Analysis([os.path.join(ROOT, "audioforge.py")], pathex=[ROOT],
 a.binaries = [b for b in a.binaries if os.path.basename(b[0]).lower() != "opengl32sw.dll"]
 a.datas = [d for d in a.datas if "translations" not in d[0].replace("\\", "/")
            or os.path.basename(d[0]) in ("qtbase_cs.qm", "qtbase_en.qm")]
-exe = EXE(PYZ(a.pure), a.scripts, exclude_binaries=True, name="AudioForge", console=False, icon=ICON, version=info, upx=False)
+pyz = PYZ(a.pure)
+exe = EXE(pyz, a.scripts, exclude_binaries=True, name="AudioForge", console=False, icon=ICON, version=info, upx=False)
 COLLECT(exe, a.binaries, a.datas, name="AudioForge", upx=False)
+EXE(pyz, a.scripts, a.binaries, a.datas, name=f"AudioForge-{VER}-portable", console=False, icon=ICON, version=info, upx=False)

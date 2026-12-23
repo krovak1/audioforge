@@ -1,5 +1,13 @@
 # Změny
 
+## 1.0.0 – 23. 12. 2026
+
+- **Texty skladeb** (klávesa T): běží s hudbou, i na celou obrazovku. Berou se z `.lrc`, ze značek v souboru nebo z databáze LRCLIB. Klepnutím na řádek se skladba přetočí, časování jde posunout.
+- **Windows:** přenosná verze v jediném `.exe`.
+- **Rozpoznávání hudby:** doplní interpreta, název, album, rok, žánr, číslo i obal skladbám bez značek. Podle zvuku (AcoustID, klíč zdarma) nebo bez klíče podle názvu souboru a délky (MusicBrainz).
+- Návrhy se před zápisem ukážou i s mírou shody a jdou upravit. Co už v souboru je, zůstane, pokud nezvolíte přepsání.
+- Volitelně samo po načtení knihovny. Také v nabídce Dolphinu a Průzkumníku a jako `audioforge --identify`.
+
 ## 0.2.0 beta – 23. 12. 2026
 
 - **DJ pult:** dva gramofony se scratchem, sync, zámek tóniny, smyčky, 8 cue bodů, tříkanálový ekvalizér, filtr, ozvěna, flanger, sekání, poslech do sluchátek, nahrávání setu do MP3.

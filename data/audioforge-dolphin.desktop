@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Service
 MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/aac;audio/flac;audio/x-flac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/opus;audio/wav;audio/x-wav;audio/vnd.wave;audio/x-ms-wma;audio/x-ape;audio/x-wavpack;audio/x-musepack;audio/x-aiff;audio/x-matroska;audio/x-mpegurl;audio/mpegurl;application/vnd.apple.mpegurl;audio/x-scpls;inode/directory;
-Actions=afPlay;afEnqueue;afTags;
+Actions=afPlay;afEnqueue;afTags;afIdent;
 # Bez X-KDE-Submenu: KDE Frameworks 6.29.0 nabídky s podmenu vůbec nezobrazí (bugs.kde.org 524239).
 Icon=audioforge
 X-KDE-Priority=TopLevel
@@ -23,3 +23,9 @@ Name=Edit tags (AudioForge)
 Name[cs]=Upravit značky (AudioForge)
 Icon=document-edit
 Exec=audioforge --tags %U
+
+[Desktop Action afIdent]
+Name=Identify music (AudioForge)
+Name[cs]=Rozpoznat hudbu (AudioForge)
+Icon=edit-find
+Exec=audioforge --identify %U

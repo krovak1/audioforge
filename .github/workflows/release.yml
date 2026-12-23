@@ -135,6 +135,11 @@ jobs:
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "program neskoncil" }
           Get-Content selftest.log -ErrorAction SilentlyContinue
           if ($p.ExitCode) { throw "selftest: $($p.ExitCode)" }
+          Remove-Item selftest.log -ErrorAction SilentlyContinue
+          $p = Start-Process (Get-Item dist\*-portable.exe).FullName -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "portable neskoncil" }
+          Get-Content selftest.log -ErrorAction SilentlyContinue
+          if ($p.ExitCode) { throw "portable selftest: $($p.ExitCode)" }
           $m = Get-ItemProperty "Registry::HKEY_LOCAL_MACHINE\Software\Classes\SystemFileAssociations\.mp3\shell\AudioForge\shell\1play\command"
           Write-Host $m."(default)"
       - uses: actions/upload-artifact@v4
@@ -167,6 +172,6 @@ jobs:
             - **Fedora:** `sudo dnf install ./audioforge-*.rpm`
             - **Debian, Ubuntu, Kubuntu:** `sudo apt install ./audioforge_*.deb`
             - **Arch, Manjaro:** `sudo pacman -U audioforge-*.pkg.tar.zst`
-            - **Windows 10/11:** `AudioForge-*-setup.exe`, nebo portable zip
+            - **Windows 10/11:** `AudioForge-*-setup.exe`, nebo bez instalace `AudioForge-*-portable.exe`
 
             Seznam funkcí je v [README](https://github.com/krovak1/audioforge/blob/main/README.cs.md).
