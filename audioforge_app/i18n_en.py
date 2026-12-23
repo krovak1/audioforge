@@ -1,5 +1,16 @@
 """Angličtina."""
 EN = {
+    'Nainstalovat mpris-scrobbler': 'Install mpris-scrobbler',
+    'Přihlásit k Last.fm': 'Sign in to Last.fm',
+    'Přístup jsem potvrdil': 'I confirmed access',
+    'Vypnout zápis': 'Turn scrobbling off',
+    'Poslech zapisuje mpris-scrobbler': 'mpris-scrobbler is scrobbling',
+    'AudioForge hlásí skladby systému a mpris-scrobbler je posílá do vašeho profilu Last.fm. Zapisuje i jiné přehrávače, které skladbu hlásí, třeba prohlížeč.': 'AudioForge reports tracks to the system and mpris-scrobbler sends them to your Last.fm profile. It also scrobbles other players that report tracks, such as a browser.',
+    'Potvrďte přístup v prohlížeči a pak klikněte sem.': 'Confirm access in the browser, then click here.',
+    'Poslech může zapisovat samostatný program mpris-scrobbler, předplatné ani klíč k tomu nepotřebujete. Zapisuje i jiné přehrávače, které hlásí skladbu systému.': 'A separate program, mpris-scrobbler, can do the scrobbling; you need no subscription or key. It also scrobbles other players that report tracks to the system.',
+    'Přístup ještě není potvrzený, zkuste to znovu.': 'Access is not confirmed yet, please try again.',
+    'Nepovedlo se: {e}': 'Failed: {e}',
+    'Instaluji, systém si řekne o heslo správce…': 'Installing, the system will ask for the administrator password…',
     'Bez vlastního klíče': 'Without your own key',
     'AudioForge hlásí právě hranou skladbu systému. Nainstalujte Pano Scrobbler, přihlaste se v něm k Last.fm nebo ListenBrainz a mezi aplikacemi povolte AudioForge. Poslech pak zapisuje on.': 'AudioForge reports the current track to the system. Install Pano Scrobbler, sign in to Last.fm or ListenBrainz there and allow AudioForge in its app list. It then does the scrobbling.',
     '80. léta': '80s',

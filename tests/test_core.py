@@ -9,7 +9,6 @@ PNG = (b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15
 V = {"title": "Žluťoučký kůň", "artist": "Škvor", "album": "Příliš", "albumartist": "Různí", "year": "2024",
      "genre": "Rock", "trackno": "3", "discno": "1"}
 
-
 def test_tags_roundtrip():
     for ext in ("mp3", "flac", "ogg", "opus", "m4a", "wav", "wv"):
         p = tone(f"t/a.{ext}", 2)
@@ -25,12 +24,10 @@ def test_tags_roundtrip():
         assert t.genre == "" and t.title == V["title"], ext
         assert tags.embedded_cover(p) is None, ext
 
-
 def test_guess():
     assert tags.guess("/x/03 - Olympic - Jasná zpráva.mp3") == ("Olympic", "Jasná zpráva", 3)
     assert tags.guess("/x/99 Luftballons.mp3")[1] == "Luftballons"
     assert tags.guess("/x/1999.mp3") == ("", "1999", 0)
-
 
 def test_playlists():
     d = os.path.join(TMP, "pl")
@@ -46,7 +43,6 @@ def test_playlists():
         assert [t.kind for t in r] == ["file", "radio", "dav"]
         assert (r[0].artist, r[0].title) == ("B", "A") and r[1].title == "Rádio - Živě"
     assert playlistio.parse("C:\\x\\y.mp3".encode("cp1250"))[0].path
-
 
 def test_library():
     a = tone("lib/a.mp3", 2)
@@ -65,7 +61,6 @@ def test_library():
     assert library.stats()[0] == 1
     library.remove_root(root)
     assert library.stats()[0] == 0
-
 
 def test_lastfm():
     # příklad podpisu podle dokumentace: abecedně, bez oddělovačů, na konec tajný klíč
@@ -101,7 +96,6 @@ def test_lastfm():
     assert lastfm.flush() == 70 and len(calls) == 2 and "artist[49]" in calls[0] and "artist[50]" not in calls[0]
     lastfm.call = real
 
-
 def test_config_damaged():
     p = os.path.join(store.conf_dir(), "config.json")
     store.save()
@@ -111,7 +105,6 @@ def test_config_damaged():
     store._cfg = None
     assert store.get("volume") == 80 and len(store.get("eq_bands")) == 10 and store.get("crossfade") == 4
     assert store.get("lastfm")["scrobble"] is True
-
 
 def test_dsp():
     H = dsp.response([6, 0, 0, 0, -6, 0, 0, 0, 0, 12], 0, 44100)
@@ -123,7 +116,6 @@ def test_dsp():
     sp = dsp.Spectrum()
     v = sp.bars(np.sin(np.arange(2048) * 2 * np.pi * 1000 / 44100).astype(np.float32), 44100, 30)
     assert 14 < v.argmax() < 19
-
 
 t0 = time.time()
 run(globals())

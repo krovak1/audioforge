@@ -7,7 +7,7 @@ URL:            https://github.com/krovak1/audioforge
 Source0:        audioforge-%{version}.tar.gz
 BuildArch:      noarch
 Requires:       python3 python3-pyqt6 qt6-qtsvg qt6-qtmultimedia python3-numpy python3-mutagen /usr/bin/ffmpeg
-Recommends:     yt-dlp python3-keyring
+Recommends:     yt-dlp python3-keyring mpris-scrobbler
 
 %description
 Modernizovaný Winamp: skiny .wsz, desetipásmový ekvalizér, vizualizace, knihovna podle

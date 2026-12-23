@@ -139,6 +139,50 @@ def test_soundcloud():
     W.pl.stop()
 
 
+def test_mpris_scrobbler():
+    if os.name == "nt":
+        return
+    from audioforge_app import mscrob
+    home, old = os.path.join(TMP, "home"), dict(os.environ)
+    d = os.path.join(home, "bin")
+    os.makedirs(d)
+    cred = os.path.join(home, ".local/share/mpris-scrobbler/credentials")
+    with open(os.path.join(d, "mpris-scrobbler-signon"), "w") as f:     # chová se jako skutečný: chybu nehlásí kódem
+        f.write(f"""#!/bin/sh
+mkdir -p "$(dirname {cred})"; echo "$1 $2" >> {home}/log
+[ "$1" = token ] && printf '[lastfm]\\nenabled = true\\ntoken = t\\n' > {cred}
+[ "$1" = session ] && [ -e {home}/ok ] && printf '[lastfm]\\nenabled = true\\ntoken = t\\nsession = s\\n' > {cred}
+[ "$1" = disable ] && printf '[lastfm]\\nenabled = false\\nsession = s\\n' > {cred}
+exit 0
+""")
+    with open(os.path.join(d, "systemctl"), "w") as f:
+        f.write(f"#!/bin/sh\necho $@ >> {home}/log\n")
+    for n in os.listdir(d):
+        os.chmod(os.path.join(d, n), 0o755)
+    os.environ.update(HOME=home, PATH=d + ":" + old["PATH"])
+    try:
+        p = W.pages["lastfm"]
+        W.go("lastfm")
+        assert mscrob.installed() and p.ob["login"].isVisible() and not p.ob["install"].isVisible()
+        p.ob["login"].click()
+        wait(lambda: p.ob["finish"].isVisible() and p.ob["finish"].isEnabled())
+        p.ob["finish"].click()                                  # ještě nepotvrzeno v prohlížeči
+        wait(lambda: p.ob["login"].isVisible() and p.ob["login"].isEnabled())
+        open(os.path.join(home, "ok"), "w").close()
+        p.ob["login"].click()
+        wait(lambda: p.ob["finish"].isVisible() and p.ob["finish"].isEnabled())
+        p.ob["finish"].click()
+        wait(lambda: p.ob["off"].isVisible())
+        with open(os.path.join(home, "log")) as f:
+            assert "--user restart mpris-scrobbler.service" in f.read()
+        W.grab().save(os.path.join(TMP, "lastfm.png"))
+        p.ob["off"].click()
+        wait(lambda: p.ob["login"].isVisible())
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+
+
 def test_dj():
     a, b = (tone(f"dj/{n}.wav", 40, 440) for n in "ab")
     W.pl.replace([tags.read(a), tags.read(b)])

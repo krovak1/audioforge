@@ -8,7 +8,7 @@ from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit,
                              QListWidget, QListWidgetItem, QMessageBox, QScrollArea, QSplitter, QVBoxLayout, QWidget)
 
-from . import dsp, lastfm, library, playlistio, skins, soundcloud, store, theme, webdav, workers
+from . import dsp, lastfm, library, mscrob, playlistio, skins, soundcloud, store, theme, webdav, workers
 from .dialogs import CloudDialog, SkinDialog
 from .i18n import tr as _
 from .recorder import safe_name, unique
@@ -812,12 +812,18 @@ class LastfmPage(Page):
         o = QVBoxLayout()
         o.setContentsMargins(20, 16, 20, 16)
         o.setSpacing(9)
-        o.addWidget(label(_("Bez vlastního klíče"), "H2"))
-        o.addWidget(label(_("AudioForge hlásí právě hranou skladbu systému. Nainstalujte Pano Scrobbler, přihlaste se v něm "
-                            "k Last.fm nebo ListenBrainz a mezi aplikacemi povolte AudioForge. Poslech pak zapisuje on."),
-                          "Muted", True))
-        o.addLayout(Flow(button("Pano Scrobbler", "external",
-                                lambda: webbrowser.open("https://kawaiidango.github.io/pano-scrobbler/"), "Primary")))
+        self.ohead = label(_("Bez vlastního klíče"), "H2")
+        o.addWidget(self.ohead)
+        self.otext = label("", "Muted", True)
+        o.addWidget(self.otext)
+        self.ob = {"install": button(_("Nainstalovat mpris-scrobbler"), "plus", self.ms_install, "Primary"),
+                   "login": button(_("Přihlásit k Last.fm"), "user", self.ms_login, "Primary"),
+                   "finish": button(_("Přístup jsem potvrdil"), "check", self.ms_finish, "Primary"),
+                   "off": button(_("Vypnout zápis"), "power", self.ms_off),
+                   "pano": button("Pano Scrobbler", "external",
+                                  lambda: webbrowser.open("https://kawaiidango.github.io/pano-scrobbler/"))}
+        o.addLayout(Flow(*self.ob.values()))
+        self.ms_wait = False
         self.ocard = card(o)
         self.v.addWidget(self.ocard)
         # účet
@@ -871,6 +877,52 @@ class LastfmPage(Page):
         store.get("lastfm")[k] = v
         store.save()
 
+    # --- zápis přes samostatný program ---
+    def ms_state(self):
+        on, inst = mscrob.active(), mscrob.installed()
+        show = "off" if on else "finish" if self.ms_wait else "login" if inst else "install" if mscrob.installable() else None
+        for k, b in self.ob.items():
+            b.setVisible(k == show or k == "pano" and not on)
+            b.setEnabled(True)
+        self.ohead.setText(_("Poslech zapisuje mpris-scrobbler") if on else _("Bez vlastního klíče"))
+        self.otext.setText(
+            _("AudioForge hlásí skladby systému a mpris-scrobbler je posílá do vašeho profilu Last.fm. Zapisuje i jiné "
+              "přehrávače, které skladbu hlásí, třeba prohlížeč.") if on else
+            _("Potvrďte přístup v prohlížeči a pak klikněte sem.") if self.ms_wait else
+            _("Poslech může zapisovat samostatný program mpris-scrobbler, předplatné ani klíč k tomu nepotřebujete. Zapisuje "
+              "i jiné přehrávače, které hlásí skladbu systému.") if show else
+            _("AudioForge hlásí právě hranou skladbu systému. Nainstalujte Pano Scrobbler, přihlaste se v něm k Last.fm nebo "
+              "ListenBrainz a mezi aplikacemi povolte AudioForge. Poslech pak zapisuje on."))
+
+    def _ms(self, fn, wait=False, busy=""):
+        for b in self.ob.values():
+            b.setEnabled(False)
+        if busy:
+            self.otext.setText(busy)
+
+        def ok(_r):
+            self.ms_wait = wait
+            self.ms_state()
+
+        def bad(e):
+            self.ms_wait = False
+            self.ms_state()
+            self.app.toast(_("Přístup ještě není potvrzený, zkuste to znovu.") if str(e) == "session" else
+                           _("Nepovedlo se: {e}").format(e=e))
+        workers.run(fn, ok, bad)
+
+    def ms_install(self):
+        self._ms(mscrob.install, busy=_("Instaluji, systém si řekne o heslo správce…"))
+
+    def ms_login(self):
+        self._ms(mscrob.login, wait=True)
+
+    def ms_finish(self):
+        self._ms(mscrob.finish)
+
+    def ms_off(self):
+        self._ms(mscrob.logout)
+
     def save_key(self):
         a, b = self.key.text().strip(), self.sec.text().strip()
         if len(a) != 32 or len(b) != 32:
@@ -885,6 +937,7 @@ class LastfmPage(Page):
         r, lg, c = lastfm.ready(), lastfm.logged(), store.get("lastfm")
         self.kcard.setVisible(not r)
         self.ocard.setVisible(not lg)
+        self.ms_state()
         self.acard.setVisible(r)
         self.login.setVisible(not lg)
         self.out.setVisible(lg)
