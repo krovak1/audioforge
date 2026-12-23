@@ -516,6 +516,7 @@ EN = {
     'Uloženo: {f}': 'Saved: {f}',
     'Texty skladeb': 'Lyrics',
     'Text skladby': 'Lyrics',
+    'Text skladby a zpět': 'Lyrics and back',
     'Hledat texty na internetu (LRCLIB)': 'Search for lyrics online (LRCLIB)',
     'Nejdřív se použije soubor .lrc vedle skladby a text ve značkách. Do databáze se posílá jen interpret, název, album a délka.': 'A .lrc file next to the track and lyrics in its tags come first. Only the artist, title, album and length are sent to the database.',
     'Stanice: radio-browser.info · Texty: LRCLIB · Značky: MusicBrainz, AcoustID · Zvuk: ffmpeg · SoundCloud: yt-dlp': 'Stations: radio-browser.info · Lyrics: LRCLIB · Tags: MusicBrainz, AcoustID · Audio: ffmpeg · SoundCloud: yt-dlp',

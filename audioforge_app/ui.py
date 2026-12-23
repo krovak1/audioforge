@@ -75,7 +75,8 @@ class DeckBar(QWidget):
         self.eq = tool("eq", _("Ekvalizér"), lambda: app.go("eq"), 21)
         self.love = tool("heart", _("Oblíbené na Last.fm"), self.pl.love, 21)
         self.rec = tool("rec", _("Nahrávat rádio do MP3"), app.toggle_rec, 21)
-        for w in (self.shuf, self.rep, self.dj, self.eq, self.love, self.rec):
+        self.text = tool("lyrics", _("Text skladby a zpět") + " (T)", app.show_lyrics, 21)
+        for w in (self.shuf, self.rep, self.dj, self.eq, self.text, self.love, self.rec):
             r.addWidget(w)
         r.addStretch(2)
         self.mute = tool("volume", _("Ztlumit"), self.do_mute, 20)
@@ -354,6 +355,8 @@ class MainWindow(QMainWindow):
         self.deck.paint_icons()
 
     def go(self, key):
+        if key != "text":
+            self.back = key         # sem se vrací z textu
         for k, b in self.nav.items():
             b.setChecked(k == key)
         self.deck.setVisible(key != "mix")      # pult má vlastní ovládání a potřebuje místo
@@ -664,7 +667,9 @@ class MainWindow(QMainWindow):
     def show_lyrics(self):
         if self.classic.isVisible():
             self.to_modern()
-        self.go("text")
+            self.go("text")
+        else:
+            self.go(self.back if self.pages["text"].isVisible() else "text")
 
     def jump(self):
         JumpDialog(self if self.isVisible() else self.classic, self.pl).exec()

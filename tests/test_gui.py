@@ -348,6 +348,17 @@ def test_lyrics_page():
     wait(lambda: W.pl.position() >= 7.9 and v.cur == 4)
     pg.move_time(-.5)
     assert v.ly.shift == -.5 and lyrics.find(p, "Kapela", "Pokus", net_ok=False).shift == -.5
+    QTest.keyClick(W, Qt.Key.Key_T)
+    assert W.pages["list"].isVisible()                      # T přepíná mezi playlistem a textem
+    W.deck.text.click()
+    assert v.isVisible() and v.ly is not None and v.ly.synced
+    # další skladba z playlistu: text se vymění sám
+    q = tone("ly/Kapela - Druhá.mp3", 12)
+    with open(lyrics.sidecar(q), "w", encoding="utf-8") as f:
+        f.write("[00:00.00]text druhé skladby\n")
+    W.pl.items.append(tags.read(q))
+    W.pl.play(W.pl.items[-1])
+    wait(lambda: v.ly is not None and v.ly.lines[0][1] == "text druhé skladby")
     pg.full()
     QTest.qWait(80)
     assert v.isFullScreen() and pg.visible_now()
