@@ -472,10 +472,29 @@ class MainWindow(QMainWindow):
 
     def identify(self, ts):
         d = IdentifyDialog(self, ts[:500])
-        if d.exec():
-            self.tags_changed(d.done_paths)
+        if not d.exec():
+            return
+        self.tags_changed(d.done_paths)
+        if not d.done_paths:
+            self.toast(_("V souborech už to tak je, nebylo co měnit."))
 
-    def tags_changed(self, paths):
+        def covers():
+            from . import identify
+            ok = []
+            for p, rg in d.covers:
+                if self.pages["lib"].stop:
+                    break
+                try:
+                    if identify.add_cover(p, rg):
+                        ok.append(p)
+                except Exception:  # noqa: BLE001 – bez obalu se dá žít
+                    pass
+            library.refresh(ok)
+            return ok
+        if d.covers:
+            workers.run(covers, lambda ok: self.tags_changed(ok, _("Doplněno obalů: {n}")), pool="identify-auto")
+
+    def tags_changed(self, paths, text=None):
         """Přečte znovu značky změněných souborů všude, kde se ukazují."""
         if paths:
             ch = set(paths)
@@ -490,7 +509,7 @@ class MainWindow(QMainWindow):
             if self.pages["lib"].loaded:
                 self.pages["lib"].reload()
             self.pages["home"].dirty()
-            self.toast(_("Značky uloženy: {n}").format(n=len(ch)))
+            self.toast((text or _("Značky uloženy: {n}")).format(n=len(ch)))
 
     def dj_sort(self):
         self.toast(_("Zjišťuju tempo a tóninu skladeb…"))

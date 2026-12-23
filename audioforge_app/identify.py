@@ -310,23 +310,44 @@ def cover(rg):
     if not re.fullmatch(r"[0-9a-f-]{36}", rg or ""):
         return None
     try:
-        b = _fetch(urllib.request.Request(COVERS + rg + "/front-500", headers={"User-Agent": config.UA}), _mb, "Cover Art Archive")
+        b = _fetch(urllib.request.Request(COVERS + rg + "/front-500", headers={"User-Agent": config.UA}), _mb, "Cover Art Archive", 2)
     except IdentifyError:
         return None
     return b if b and (b[:2] == b"\xff\xd8" or b[:4] == b"\x89PNG") else None
 
 
 def apply(path, r, overwrite=False, with_cover=True, cov=None):
-    """Zapíše návrh. Bez overwrite doplní jen to, co v souboru chybí."""
+    """Zapíše návrh a ověří ho v souboru. Bez overwrite doplní jen to, co chybí. Vrací, jestli se něco změnilo."""
     have = tags.raw(path)
-    vals = {k: r.get(k) for k in ("title", "artist", "album", "albumartist", "year", "trackno", "genre") if r.get(k)}
-    if not overwrite:
-        vals = {k: v for k, v in vals.items() if not have.get(k)}
-    c = None
-    if with_cover and (overwrite or not tags.embedded_cover(path)):
-        c = cov if cov is not None else cover(r.get("rg"))
-    if vals or c:
-        st = os.stat(path)
-        tags.write(path, vals, c or None)
+    vals = {k: r[k] for k in ("title", "artist", "album", "year") if r.get(k) and str(r[k]) != str(have.get(k) or "")
+            and (overwrite or not have.get(k))}
+    for k in ("albumartist", "trackno", "genre"):       # v okně vidět nejsou: s novým albem patří k němu, jinak jen doplnit
+        if r.get(k) and (not have.get(k) or k != "genre" and "album" in vals):
+            vals[k] = r[k]
+    if vals:
+        _save(path, vals)
+        now = tags.raw(path)
+        for k in ("title", "artist", "album"):
+            if k in vals and now.get(k) != str(vals[k]).strip():
+                raise IdentifyError("unsaved")
+    # obal až nakonec: pomalý server nesmí zdržet nebo zmařit zápis značek
+    return add_cover(path, r.get("rg"), cov) or bool(vals) if with_cover else bool(vals)
+
+
+def _save(path, vals, c=None):
+    st = os.stat(path)
+    tags.write(path, vals, c)
+    try:
         os.utime(path, (st.st_atime, time.time()))
-    return bool(vals or c)
+    except OSError:             # některé síťové disky čas měnit nedovolí
+        pass
+
+
+def add_cover(path, rg, cov=None):
+    """Doplní obal, když v souboru žádný není."""
+    if tags.embedded_cover(path):
+        return False
+    c = cov or cover(rg)
+    if c:
+        _save(path, {}, c)
+    return bool(c)

@@ -4,6 +4,7 @@
 
 - **Karta Domů:** náhodné album, náhodný playlist, šest Daily Mixů a řady s obaly (naposledy hrané, nově přidané, náhodný výběr, moje playlisty). Vše z místní knihovny. Řady jdou skrýt, přeskládat a přidat vlastní podle žánru.
 - Daily Mix se skládá podle žánrů a toho, co posloucháte. Přes den zůstává stejný, další den je nový.
+- Opraveno: rozpoznané značky se nezapsaly, když v souboru už nějaké byly. Teď se zapíše přesně to, co je v tabulce; změny proti souboru jsou barevně a program po zápisu ověří, že v souboru opravdu jsou. Obaly se stahují až potom na pozadí.
 - Opraveno: loga stanic se v 1.0.3 stahovala jen po jednom.
 
 ## 1.0.3 – 23. 12. 2026

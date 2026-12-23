@@ -158,6 +158,7 @@ class IdentifyDialog(QDialog):
         self.resize(940, 560)
         self.tracks, self.res, self.done_paths = tracks, [None] * len(tracks), []
         self.stop, self.n, self.err, self.filling, self.failed, self.todo = False, 0, "", False, set(), []
+        self.have, self.mine, self.covers = [{} for _t in tracks], set(), []
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
         v.setSpacing(10)
@@ -194,10 +195,11 @@ class IdentifyDialog(QDialog):
         t.itemChanged.connect(self.edited)
         self.cov = QCheckBox(_("Doplnit i obal alba"))
         self.cov.setChecked(store.get("acoustid")["cover"])
-        self.over = QCheckBox(_("Přepsat i značky, které už v souboru jsou"))
+        self.keep = QCheckBox(_("Nechat značky, které už v souboru jsou"))
+        self.keep.toggled.connect(self.refill)
         self.ok = button(_("Zapsat vybrané"), "save", self.write, "Primary")
         self.again = button(_("Zkusit znovu"), "update", lambda: self.start(sorted(self.failed)), tip=_("Zopakuje jen skladby s chybou"))
-        v.addLayout(Flow(self.cov, self.over, None, self.again, button(_("Zavřít"), None, self.reject), self.ok, stretch=False))
+        v.addLayout(Flow(self.cov, self.keep, None, self.again, button(_("Zavřít"), None, self.reject), self.ok, stretch=False))
         self.start()
 
     def keys(self):
@@ -221,7 +223,8 @@ class IdentifyDialog(QDialog):
     def explain(self, e):
         if e.startswith("busy "):
             return _("{s} je teď přetížený. Zkuste to za chvíli znovu.").format(s=e[5:])
-        return {"key": _("AcoustID nepřijal klíč, hledám podle názvu souboru."),
+        return {"unsaved": _("soubor se po zápisu nezměnil, možná je jen pro čtení"),
+                "key": _("AcoustID nepřijal klíč, hledám podle názvu souboru."),
                 "user": _("AcoustID chce i váš osobní klíč, hledám podle názvu souboru."),
                 "fingerprint": _("Otisk zvuku nejde vytvořit, chybí program fpcalc (balíček Chromaprint).")}.get(e, e)
 
@@ -243,9 +246,36 @@ class IdentifyDialog(QDialog):
             c.setText(_(self.STAGES[s]))
             c.setForeground(QColor(T["muted"]))
 
+    EDIT = ((2, "artist"), (3, "title"), (4, "album"), (5, "year"))
+
+    def fill_row(self, i):
+        """V tabulce je přesně to, co se zapíše. Změny proti souboru jsou barevně."""
+        r, have, was = self.res[i] or {}, self.have[i], self.filling
+        self.filling = True
+        for col, k in self.EDIT:
+            it, old, new = self.t.item(i, col), str(have.get(k) or ""), str(r.get(k) or "")
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
+            if (i, col) not in self.mine:
+                it.setText(old if old and (self.keep.isChecked() or not new) else new)
+            diff = it.text() != old
+            it.setForeground(QColor(T["accent"] if diff else T["text"]))
+            it.setToolTip(_("V souboru: {s}").format(s=old or "–") if diff else "")
+        self.filling = was
+
+    def refill(self):
+        for i in self.todo_done():
+            self.fill_row(i)
+
+    def todo_done(self):
+        return [i for i in range(len(self.tracks)) if self.t.item(i, 0).flags() & Qt.ItemFlag.ItemIsUserCheckable]
+
     def edited(self, it):
         """Co si uživatel napíše sám, chce nejspíš i zapsat."""
-        if not self.filling and self.KEYS[it.column()] and it.text().strip():
+        if self.filling or not self.KEYS[it.column()]:
+            return
+        self.mine.add((it.row(), it.column()))
+        self.fill_row(it.row())
+        if it.text().strip():
             self.t.item(it.row(), 0).setCheckState(Qt.CheckState.Checked)
 
     def _next(self, k, gen):
@@ -276,7 +306,11 @@ class IdentifyDialog(QDialog):
                 self.stage.emit(gen, i, s)
             except RuntimeError:        # okno se mezitím zavřelo
                 pass
-        workers.run(lambda: identify.identify(t.path, tags.read(t.path), step=step), done, fail, pool="identify")
+
+        def job():
+            self.have[i] = tags.raw(t.path)
+            return identify.identify(t.path, tags.read(t.path), step=step)
+        workers.run(job, done, fail, pool="identify")
         return None
 
     def _step(self, k, gen):
@@ -292,10 +326,8 @@ class IdentifyDialog(QDialog):
         c = self.t.item(i, 0)
         c.setFlags(c.flags() | Qt.ItemFlag.ItemIsUserCheckable)
         c.setCheckState(Qt.CheckState.Checked if r and r["score"] >= identify.AUTO else Qt.CheckState.Unchecked)
-        for k, col in (("artist", 2), ("title", 3), ("album", 4), ("year", 5)):
-            it = self.t.item(i, col)
-            it.setText(str(r[k]) if r else "")
-            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
+        self.mine -= {(i, col) for col, _k in self.EDIT}
+        self.fill_row(i)
         s = self.t.item(i, 6)
         s.setText(f"{r['score'] * 100:.0f} %" if r else _("přetíženo") if err.startswith("busy ") else _("chyba") if err else _("nenalezeno"))
         s.setToolTip(self.explain(err))
@@ -308,12 +340,13 @@ class IdentifyDialog(QDialog):
         jobs = []
         for i, r in enumerate(self.res):
             if self.t.item(i, 0).checkState() == Qt.CheckState.Checked:
-                x = dict(r or {"rg": "", "trackno": 0})
-                x.update({k: self.t.item(i, c).text().strip() for k, c in (("artist", 2), ("title", 3), ("album", 4), ("year", 5))})
+                x = dict(r or {})
+                x.update({k: self.t.item(i, c).text().strip() for c, k in self.EDIT})
                 jobs.append((self.tracks[i].path, x))
         if not jobs:
+            self.info.setText(_("Nic není zaškrtnuté. Zaškrtněte vlevo skladby, které se mají zapsat."))
             return
-        cov, over = self.cov.isChecked(), self.over.isChecked()
+        cov = self.cov.isChecked()
         store.get("acoustid")["cover"] = cov
         self.ok.setEnabled(False)
         self.info.setText(_("Zapisuji…"))
@@ -322,17 +355,20 @@ class IdentifyDialog(QDialog):
             ok, bad = [], []
             for p, r in jobs:
                 try:
-                    if identify.apply(p, r, over, cov):
+                    if identify.apply(p, r, True, False):
                         ok.append(p)
                 except Exception as e:  # noqa: BLE001
-                    bad.append(f"{os.path.basename(p)}: {e}")
+                    bad.append((p, str(e)))
             library.refresh(ok)
             return ok, bad
 
         def done(r):
             self.done_paths, bad = r
+            lost = {p for p, _e in bad}
+            self.covers = [(p, x["rg"]) for p, x in jobs if cov and x.get("rg") and p not in lost]
             if bad:
-                QMessageBox.warning(self, "AudioForge", _("Některé soubory se nepodařilo uložit:") + "\n" + "\n".join(bad[:10]))
+                QMessageBox.warning(self, "AudioForge", _("Některé soubory se nepodařilo uložit:") + "\n" + "\n".join(
+                    f"{os.path.basename(p)}: {self.explain(e)}" for p, e in bad[:10]))
             self.accept()
         workers.run(job, done, lambda e: (self.ok.setEnabled(True), self.info.setText(str(e))))
 

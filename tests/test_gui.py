@@ -557,6 +557,26 @@ def test_identify_dialog():
         wait(lambda: d.done_paths)
         t = tags.read(a)
         assert (t.title, t.artist, t.album, t.trackno) == ("Opravený název", "Interpret", "Deska", 2) and tags.read(b).bare
+        # soubor, který už značky má: zapíše se, co je vidět v tabulce; staré zůstanou jen na přání
+        tags.write(a, {"artist": "Starý", "title": "Stará", "album": ""})
+        d = dialogs.IdentifyDialog(W, [tags.read(a)])
+        d.show()
+        wait(lambda: d.ok.isEnabled())
+        cell = lambda c: d.t.item(0, c).text()  # noqa: E731
+        assert (cell(2), cell(3), cell(4)) == ("Interpret", "Název", "Deska") and "Starý" in d.t.item(0, 2).toolTip()
+        d.t.item(0, 5).setText("1987")
+        d.keep.setChecked(True)
+        assert (cell(2), cell(3), cell(4), cell(5)) == ("Starý", "Stará", "Deska", "1987")
+        d.keep.setChecked(False)
+        assert (cell(2), cell(5)) == ("Interpret", "1987")
+        d.t.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
+        d.write()
+        assert "Nic není zaškrtnuté" in d.info.text() and d.isVisible()
+        d.t.item(0, 0).setCheckState(Qt.CheckState.Checked)
+        d.write()
+        wait(lambda: d.done_paths)
+        t = tags.read(a)
+        assert (t.artist, t.title, t.album, t.year) == ("Interpret", "Název", "Deska", "1987")
         d = dialogs.IdentifyDialog(W, [tags.read(a)] * 3)                    # zavření uprostřed hledání
         d.reject()
         QTest.qWait(150)
