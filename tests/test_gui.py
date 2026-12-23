@@ -371,6 +371,38 @@ def test_lyrics_page():
     W.pl.stop()
 
 
+def test_lyrics_scroll():
+    from audioforge_app.lyrics import Lyrics
+    from audioforge_app.lyrics_page import LyricsView
+    v = LyricsView()
+    v.resize(700, 400)
+
+    def run_to(pos, dur=100):
+        for _i in range(90):
+            v.step(.033, pos, dur)
+
+    def on_screen(i):
+        y, h = v.rows[i]
+        return y + v.origin() >= 0 and y + h + v.origin() <= v.height()
+    for synced in (True, False):
+        v.set(Lyrics([(i * 2.0 if synced else None, f"řádek {i}") for i in range(50)]))
+        run_to(0)
+        assert v.y == 0 and on_screen(0) and v.rows[0][0] + v.origin() < 40         # začíná nahoře
+        for pos in range(0, 100, 3):
+            run_to(pos)
+            i = pos // 2
+            assert on_screen(i), (synced, pos, v.y)                                 # zpívaný řádek je pořád vidět
+            assert not v.grab().isNull()
+        run_to(100)
+        assert on_screen(49) and abs(v.y - v.top_limit()) < 2                       # a dojede až na konec, ne dál
+    v.set(Lyrics([(None, "krátký"), (None, "text")]))
+    run_to(80)
+    assert v.y == 0
+    v.set(Lyrics([(None, f"řádek {i}") for i in range(50)]))
+    run_to(50, 0)
+    assert v.y == 0                                                                 # rádio: délka není známá
+
+
 def test_identify_dialog():
     from audioforge_app import dialogs, identify
     a, b = tone("id/x1.mp3", 3), tone("id/x2.mp3", 3)

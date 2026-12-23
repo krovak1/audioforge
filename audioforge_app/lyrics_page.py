@@ -20,13 +20,14 @@ class LyricsView(QWidget):
     def __init__(self):
         super().__init__()
         self.ly, self.msg, self.cur, self.y, self.hold, self.rows, self.w = None, "", -1, 0.0, 0.0, [], 0
-        self.over = -1
+        self.over, self.bias, self.total, self.goal = -1, 0.0, 0.0, 0.0
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumHeight(120)
 
     def set(self, ly, msg=""):
         self.ly, self.msg, self.cur, self.y, self.hold, self.w, self.over = ly, msg, -1, 0.0, 0.0, 0, -1
+        self.bias = self.goal = 0.0
         self.update()
 
     def px(self):
@@ -53,29 +54,35 @@ class LyricsView(QWidget):
     FLAGS = int(Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
 
     def top_limit(self):
-        return max(0.0, self.total - self.height() + 40) if not self.ly.synced else self.total
+        return max(0.0, self.total - self.height() + 40)
 
-    def step(self, dt, pos):
+    def step(self, dt, pos, dur=0.0):
         if not self.ly or not self.ly.lines:
             return
         self.layout_rows()
         self.hold = max(0.0, self.hold - dt)
-        if not self.ly.synced:
+        if self.ly.synced:
+            c = self.ly.at(pos)
+            if c != self.cur:
+                self.cur = c
+                self.update()
+            y, h = self.rows[max(0, c)]
+            goal = y + h / 2 + 20 - self.height() * .42     # text stojí nahoře, dokud řádek nedojde pod střed
+        elif dur > 0:               # bez časování: odhad podle toho, kolik skladby už zaznělo
+            done = max(0.0, min(1.0, (pos / dur - .06) / .88))
+            self.goal = done * self.total + 20 - self.height() * .42
+            goal = self.goal + self.bias
+        else:
             return
-        c = self.ly.at(pos)
-        if c != self.cur:
-            self.cur = c
-            self.update()
         if self.hold:               # posluchač si listuje sám
             return
-        y, h = self.rows[max(0, c)]
-        d = y + h / 2 - self.y
+        d = max(0.0, min(self.top_limit(), goal)) - self.y
         if abs(d) > .5:
             self.y += d * min(1.0, dt * 7)
             self.update()
 
     def origin(self):
-        return self.height() * .42 - self.y if self.ly.synced else 20 - self.y
+        return 20 - self.y
 
     def paintEvent(self, _e):
         p = QPainter(self)
@@ -92,6 +99,7 @@ class LyricsView(QWidget):
         self.layout_rows()
         p.setFont(self.font_)
         o, H = self.origin(), self.height()
+        fade, below = H * .16, self.top_limit() - self.y
         for i, ((y, h), (_t, s)) in enumerate(zip(self.rows, self.ly.lines)):
             yy = y + o
             if yy + h < 0 or yy > H:
@@ -100,8 +108,9 @@ class LyricsView(QWidget):
                 c = QColor(T["accent"] if i == self.cur else T["text"] if i == self.over else mix(T["muted"], T["bg"], .15))
             else:
                 c = QColor(T["text"])
-            edge = min(yy + h, H - yy) / (H * .16)      # u okrajů text mizí do ztracena
-            c.setAlphaF(max(.0, min(1.0, edge)) if self.ly.synced else 1.0)
+            # u okraje text mizí do ztracena, ale jen tam, kde ještě pokračuje
+            edge = min(max(1 - self.y / fade, (yy + h) / fade), max(1 - below / fade, (H - yy) / fade))
+            c.setAlphaF(1.0 if i == self.cur else max(.0, min(1.0, edge)))
             p.setPen(c)
             p.drawText(QRectF(30, yy, self.width() - 60, h + 4), self.FLAGS, s)
 
@@ -118,6 +127,7 @@ class LyricsView(QWidget):
             self.layout_rows()
             self.y = max(0.0, min(self.top_limit(), self.y - e.angleDelta().y() * .6))
             self.hold = 4.0
+            self.bias = self.y - max(0.0, min(self.top_limit(), self.goal))     # dál se jede od místa, kam si posluchač text posunul
             self.update()
 
     def mouseMoveEvent(self, e):
@@ -279,7 +289,8 @@ class LyricsPage(Page):
 
     def step(self, dt):
         if self.view.isVisible():
-            self.view.step(dt, self.pl.position())
+            t = self.pl.current
+            self.view.step(dt, self.pl.position(), 0 if t is None or t.live else t.duration)
 
     def full(self):
         w = self.view
