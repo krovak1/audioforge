@@ -52,17 +52,18 @@ jobs:
 
   deb:
     needs: test
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    timeout-minutes: 25
     steps:
+      - run: apt-get update -q && apt-get install -y -q python3 dpkg-dev
       - uses: actions/checkout@v4
       - run: bash build.sh
       - name: Zkouška nainstalovaného balíčku
         run: |
-          for i in 1 2 3; do
-            sudo timeout 180 apt-get update -q && sudo -E timeout 400 apt-get install -y -q ./dist/*.deb && break
-          done
-          timeout 120 /usr/bin/audioforge --selftest
-        env: { AUDIOFORGE_SELFTEST_LOG: /dev/stdout, PATH: "/usr/bin:/bin" }
+          apt-get install -y -q ./dist/*.deb
+          timeout 120 audioforge --selftest
+        env: { AUDIOFORGE_SELFTEST_LOG: /dev/stdout }
       - uses: actions/upload-artifact@v4
         with:
           name: deb

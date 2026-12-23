@@ -13,7 +13,7 @@ sys.modules["keyring"] = None
 
 def tone(name, secs=5, freq=440, *extra):
     from audioforge_app.streams import ffmpeg
-    p = os.path.join(TMP, name)
+    p = os.path.normpath(os.path.join(TMP, name))
     os.makedirs(os.path.dirname(p), exist_ok=True)
     subprocess.run([ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-i", f"sine={freq}:duration={secs}", "-ac", "2",
                     *extra, p], check=True)
