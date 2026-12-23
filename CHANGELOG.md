@@ -1,6 +1,6 @@
 # Změny
 
-## 1.1.0
+## 1.1.0 – 23. 12. 2026
 
 - **Karta Domů:** náhodné album, náhodný playlist, šest Daily Mixů a řady s obaly (naposledy hrané, nově přidané, náhodný výběr, moje playlisty). Vše z místní knihovny. Řady jdou skrýt, přeskládat a přidat vlastní podle žánru.
 - Daily Mix se skládá podle žánrů a toho, co posloucháte. Přes den zůstává stejný, další den je nový.
