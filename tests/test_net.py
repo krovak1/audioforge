@@ -302,6 +302,7 @@ def test_identify():
     identify.ACOUSTID, identify.MB, identify.COVERS = b + "lookup", b + "ws/2/", b + "rg/"
     identify._mb.gap = identify._ac.gap = 0
     # bez klíče: podle názvu souboru
+    config.ACOUSTID_KEY = ""
     p = tone("id/02 - Olympic - Jasna zprava (Official Video).mp3", 20)
     r = identify.identify(p)
     assert (r["title"], r["artist"], r["album"], r["year"], r["trackno"], r["how"]) == \

@@ -5,7 +5,7 @@
 - **Texty skladeb** (klávesa T nebo tlačítko v horním panelu, stejně se jde i zpět): běží s hudbou, i na celou obrazovku. Berou se z `.lrc`, ze značek v souboru nebo z databáze LRCLIB. Klepnutím na řádek se skladba přetočí, časování jde posunout.
 - Opraveno: program občas spadl při ukončení (Ubuntu 24.04).
 - **Windows:** přenosná verze v jediném `.exe`.
-- **Rozpoznávání hudby:** doplní interpreta, název, album, rok, žánr, číslo i obal skladbám bez značek. Podle zvuku (AcoustID, klíč zdarma) nebo bez klíče podle názvu souboru a délky (MusicBrainz).
+- **Rozpoznávání hudby:** doplní interpreta, název, album, rok, žánr, číslo i obal skladbám bez značek. Podle zvuku (AcoustID, od roku 2027 s osobním klíčem zdarma) nebo podle názvu souboru a délky (MusicBrainz).
 - Návrhy se před zápisem ukážou i s mírou shody a jdou upravit. Co už v souboru je, zůstane, pokud nezvolíte přepsání.
 - Volitelně samo po načtení knihovny. Také v nabídce Dolphinu a Průzkumníku a jako `audioforge --identify`.
 

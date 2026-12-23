@@ -13,4 +13,4 @@ LASTFM_SECRET = ""
 
 # Klíč aplikace pro rozpoznávání hudby (zdarma pro nekomerční aplikace: https://acoustid.org/new-application).
 # Není tajný. Každý uživatel si k němu přidá svůj osobní klíč, ten je od 1. 1. 2027 povinný.
-ACOUSTID_KEY = ""
+ACOUSTID_KEY = "5tcNxIBiEt"

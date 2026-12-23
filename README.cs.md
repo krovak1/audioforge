@@ -64,9 +64,6 @@ Nahrávky z rádií si dělejte jen pro vlastní potřebu. Licence GPL-3.0-or-la
 
 ## Rozpoznávání podle zvuku
 
-Bez nastavení se hledá podle názvu souboru a délky. Pro rozpoznání podle zvuku jsou potřeba dva klíče zdarma:
+Klíč aplikace je součástí programu. Od 1. ledna 2027 chce AcoustID ještě osobní klíč každého uživatele: zdarma ho najdete po přihlášení na [acoustid.org/api-key](https://acoustid.org/api-key) a zadáte v Nastavení → Rozpoznávání hudby. Bez něj se hledá podle názvu souboru a délky.
 
-1. Klíč aplikace: [acoustid.org/new-application](https://acoustid.org/new-application). Autor sestavení ho může zapsat do `ACOUSTID_KEY` v `audioforge_app/config.py`, pak ho uživatelé nezadávají.
-2. Osobní klíč: [acoustid.org/api-key](https://acoustid.org/api-key). AcoustID ho vyžaduje od 1. ledna 2027 po každém uživateli.
-
-Oba se zadávají v Nastavení → Rozpoznávání hudby. Odesílá se jen otisk a délka skladby.
+Odesílá se jen otisk a délka skladby.
