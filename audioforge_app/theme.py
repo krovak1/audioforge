@@ -63,6 +63,11 @@ def set_colors(colors):
 
 
 ICONS = {
+    'view-big': '<rect x="4" y="4" width="16" height="16" rx="1.4"/>',
+    'view-grid': '<rect x="4" y="4" width="7" height="7" rx="1.4"/><rect x="4" y="13" width="7" height="7" rx="1.4"/><rect x="13" y="4" width="7" height="7" rx="1.4"/><rect x="13" y="13" width="7" height="7" rx="1.4"/>',
+    'view-small': '<rect x="4" y="4" width="4" height="4" rx="1.4"/><rect x="4" y="10" width="4" height="4" rx="1.4"/><rect x="4" y="16" width="4" height="4" rx="1.4"/><rect x="10" y="4" width="4" height="4" rx="1.4"/><rect x="10" y="10" width="4" height="4" rx="1.4"/><rect x="10" y="16" width="4" height="4" rx="1.4"/><rect x="16" y="4" width="4" height="4" rx="1.4"/><rect x="16" y="10" width="4" height="4" rx="1.4"/><rect x="16" y="16" width="4" height="4" rx="1.4"/>',
+    'view-list': '<rect x="4" y="4" width="4.5" height="4.5" rx="1.4"/><path d="M12 6.2h8.5"/><rect x="4" y="10" width="4.5" height="4.5" rx="1.4"/><path d="M12 12.2h8.5"/><rect x="4" y="16" width="4.5" height="4.5" rx="1.4"/><path d="M12 18.2h8.5"/>',
+    'view-compact': '<path d="M4 6h16M4 10h16M4 14h16M4 18h16"/>',
     'left': '<path d="m14.5 5-7 7 7 7"/>', 'right': '<path d="m9.5 5 7 7-7 7"/>',
     'home': '<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>',
     'lyrics': '<path d="M4 6h16M4 10.5h10M4 15h7M4 19.5h5"/><path d="M16.5 18.5v-7l4 1.6"/><circle cx="14.6" cy="18.5" r="1.9"/>',

@@ -92,24 +92,50 @@ def songs(rows):
     return [r for r in rows if not r.duration or 60 <= r.duration <= 900]
 
 
-def pick(pool, n, rng, now=0.0):
-    """Náhodně, ale častěji to, co posluchač hraje; od jednoho interpreta nejvýš pár skladeb a ne za sebou."""
+PER_ARTIST, PER_ALBUM, MIN_MIX = 3, 4, 25
+
+
+def lead(r):
+    """Hlavní interpret: „A*Teens, Host“ i „A*Teens feat. Host“ jsou pořád A*Teens."""
+    a = re.split(r"\s*(?:,|;|/| & | feat\.? | ft\.? | featuring | vs\.? | x )\s*", fold(r.artist), maxsplit=1)[0].strip()
+    return a or "?" + (fold(r.album) or os.path.dirname(r.path))
+
+
+def variety(pool):
+    """Kolik skladeb jde z výběru vzít, aby v něm nepřevládl jeden interpret nebo album."""
+    al = defaultdict(Counter)
+    for r in pool:
+        al[fold(r.album) or r.path][lead(r)] += 1
+    per = Counter()
+    for c in al.values():
+        left = PER_ALBUM
+        for a, n in c.items():
+            k = min(n, left, PER_ARTIST)
+            per[a] += k
+            left -= k
+    return sum(min(n, PER_ARTIST) for n in per.values())
+
+
+def pick(pool, n, rng, now=0.0, loose=False):
+    """Náhodně, ale častěji to, co posluchač hraje. Od interpreta i z alba jen pár skladeb a ne za sebou.
+    loose: malá knihovna, radši opakovat interprety než mít krátký mix."""
     def weight(r):
         w = 1 + min(r.plays or 0, 20) * .5
         return w * (.3 if now - (r.last or 0) < 86400 else 1)
     order = sorted(pool, key=lambda r: rng.random() ** (1 / weight(r)), reverse=True)
     out, seen = [], set()
-    for cap in (3, 8, 10 ** 6):
-        c = Counter(fold(r.artist) for r in out)
+    for k in (1, 3, 10 ** 6) if loose else (1,):
+        c, al = Counter(lead(r) for r in out), Counter(fold(r.album) for r in out if r.album)
         for r in order:
             if len(out) >= n:
                 break
-            a, song = fold(r.artist), (fold(r.artist), fold(r.title))
-            if r.path in seen or song in seen or (a and c[a] >= cap):
+            a, b, song = lead(r), fold(r.album), (lead(r), fold(r.title))
+            if r.path in seen or song in seen or c[a] >= PER_ARTIST * k or b and al[b] >= PER_ALBUM * k:
                 continue
             out.append(r)
             seen |= {r.path, song}
             c[a] += 1
+            al[b] += 1
     rng.shuffle(out)
     for i in range(1, len(out)):
         if out[i].artist and out[i].artist == out[i - 1].artist:
@@ -125,18 +151,19 @@ def decade_name(d):
 
 def _make_daily(rows, day, now):
     rng, pool = random.Random(day), songs(rows)
-    themes = [(n, rs) for _k, (n, rs) in sorted(genres(pool).items()) if len(rs) >= MIN_POOL]
+    themes = [(n, rs) for _k, (n, rs) in sorted(genres(pool).items()) if variety(rs) >= MIN_MIX]
     # oblíbené žánry mají větší šanci, ale každý den to vyjde jinak
     themes.sort(key=lambda t: rng.random() ** (1 / sum(1 + 2 * min(r.plays or 0, 20) for r in t[1]) ** .5), reverse=True)
-    rest = [(decade_name(d), rs) for d, rs in sorted(decades(pool).items()) if len(rs) >= MIN_POOL]
+    rest = [(decade_name(d), rs) for d, rs in sorted(decades(pool).items()) if variety(rs) >= MIN_MIX]
     rng.shuffle(rest)
+    small = variety(pool) < MIN_MIX * 2
     used, out = set(), []
     for name, rs in themes + rest + [("", pool)] * MIXES:
         if len(out) == MIXES:
             break
         free = [r for r in rs if r.path not in used]
-        if len(free) >= MIN_POOL:
-            m = pick(free, MIX_LEN, rng, now)
+        if variety(free) >= MIN_MIX or small and not name and len(free) >= MIN_POOL:
+            m = pick(free, MIX_LEN, rng, now, small)
             used |= {r.path for r in m}
             out.append({"name": name, "paths": [r.path for r in m]})
     return out
@@ -152,10 +179,10 @@ def daily(rows, today=None, now=None):
 
     def build():
         return [(m["name"], [by[p] for p in m["paths"] if p in by]) for m in d.get("mixes", [])]
-    ms = build() if d.get("day") == today else []
+    ms = build() if d.get("day") == today and d.get("v") == 2 else []
     # složka s hudbou se mezitím změnila: mix, ze kterého zbylo málo, nemá cenu ukazovat
     if not ms or any(len(rs) < len(m["paths"]) * .7 for (_n, rs), m in zip(ms, d["mixes"])):
-        d = {"day": today, "mixes": _make_daily(rows, today, time.time() if now is None else now)}
+        d = {"v": 2, "day": today, "mixes": _make_daily(rows, today, time.time() if now is None else now)}
         store.write_json(f, d)
         ms = build()
     return [item("mix", f"daily{i}", f"Daily Mix {i}", " · ".join(x for x in (n, ", ".join(names(rs))) if x), rs, mosaic(rs))
@@ -185,8 +212,8 @@ def saved(rows, folder):
 def random_playlist(rows, lists, rng, anything):
     """Uložený playlist, nebo namátkou složený z jednoho žánru, desetiletí či ze všeho."""
     pool = songs(rows)
-    g = [(n, rs) for _k, (n, rs) in sorted(genres(pool).items()) if len(rs) >= MIN_POOL]
-    d = [(decade_name(k), rs) for k, rs in sorted(decades(pool).items()) if len(rs) >= MIN_POOL]
+    g = [(n, rs) for _k, (n, rs) in sorted(genres(pool).items()) if variety(rs) >= MIN_MIX]
+    d = [(decade_name(k), rs) for k, rs in sorted(decades(pool).items()) if variety(rs) >= MIN_MIX]
     kinds = ([lists] * 2 if lists else []) + ([g] * 2 if g else []) + ([d] if d else []) + ([[(anything, pool)]] if pool else [])
     if not kinds:
         return None
@@ -194,7 +221,7 @@ def random_playlist(rows, lists, rng, anything):
     if k is lists:
         return rng.choice(lists)
     name, rs = rng.choice(k)
-    m = pick(rs, MIX_LEN, rng)
+    m = pick(rs, MIX_LEN, rng, loose=variety(rs) < MIN_MIX)
     return item("mix", "random:" + name, name, ", ".join(names(m)), m, mosaic(m))
 
 
@@ -249,7 +276,7 @@ def build(seed, folder, text):
             its = [item("song", r.path, r.title, r.artist, [r]) for r in rs]
         elif k == "decades":
             for d, rs in sorted(decades(songs(rows)).items()):
-                if len(rs) >= MIN_POOL:
+                if variety(rs) >= MIN_MIX:
                     m = pick(rs, MIX_LEN, rng)
                     its.append(item("mix", f"d{d}", decade_name(d), ", ".join(names(m)), m, mosaic(m)))
         else:
@@ -258,7 +285,7 @@ def build(seed, folder, text):
             for g in want:
                 if g in gs:
                     ga = albums(gs[g][1], text["various"])
-                    m = pick(gs[g][1], MIX_LEN, rng)
+                    m = pick(gs[g][1], MIX_LEN, rng, loose=True)
                     mix = item("mix", "g:" + g, text["mix"].format(n=gs[g][0]), ", ".join(names(m)), m, mosaic(m))
                     out.append((f"{k}#{g}", gs[g][0], [mix] + rng.sample(ga, min(19, len(ga)))))
             continue

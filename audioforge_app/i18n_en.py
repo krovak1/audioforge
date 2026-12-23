@@ -492,6 +492,8 @@ EN = {
     'Získat osobní klíč': 'Get a personal key',
     'nenalezeno': 'not found',
     'Texty': 'Lyrics',
+    'Velké dlaždice': 'Large tiles', 'Střední dlaždice': 'Medium tiles', 'Malé dlaždice': 'Small tiles', 'Seznam': 'List',
+    'Kompaktní seznam': 'Compact list', 'Méně': 'Less', 'Zobrazit vše ({n})': 'Show all ({n})',
     'Nechat značky, které už v souboru jsou': 'Keep tags already in the file', 'V souboru: {s}': 'In the file: {s}',
     'Nic není zaškrtnuté. Zaškrtněte vlevo skladby, které se mají zapsat.': 'Nothing is ticked. Tick the tracks on the left that should be saved.',
     'soubor se po zápisu nezměnil, možná je jen pro čtení': 'the file did not change after saving, it may be read-only',

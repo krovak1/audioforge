@@ -69,7 +69,7 @@ class Covers:
 COVERS = Covers()
 
 
-def paint_cover(p, r, it, ready, radius=11):
+def paint_cover(p, r, it, ready, radius=11, strip=True):
     """Jeden obal, čtyři obaly, nebo barevný čtverec s iniciálami."""
     p.save()
     p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
@@ -93,12 +93,12 @@ def paint_cover(p, r, it, ready, radius=11):
             p.drawPixmap(r, pm)
         else:
             f = QFont(p.font())
-            f.setPixelSize(max(12, int(r.height() * .34)))
+            f.setPixelSize(max(9, int(r.height() * .34)))
             f.setBold(True)
             p.setFont(f)
             p.setPen(QColor(255, 255, 255, 225))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, initials(it["title"]))
-    if it["kind"] == "mix":             # pruh s názvem mixu přes obaly
+    if strip and it["kind"] == "mix":   # pruh s názvem mixu přes obaly
         f = QFont(p.font())
         f.setPixelSize(max(10, r.height() // 11))
         f.setBold(True)
@@ -145,41 +145,76 @@ class TileModel(QAbstractListModel):
         self.endResetModel()
 
 
+# režim, název, velikost obalu, ikona
+VIEWS = [("big", "Velké dlaždice", 200, "view-big"), ("grid", "Střední dlaždice", 148, "view-grid"), ("small", "Malé dlaždice", 104, "view-small"),
+         ("list", "Seznam", 48, "view-list"), ("compact", "Kompaktní seznam", 24, "view-compact")]
+LIMIT = {"list": 6, "compact": 8}       # tolik řádků se v seznamu ukáže před „Zobrazit vše“
+
+
 class TileDelegate(QStyledItemDelegate):
-    SIZE, PAD = 148, 7
+    PAD = 7
+
+    def set_mode(self, mode):
+        self.mode = mode
+        self.size = next(v[2] for v in VIEWS if v[0] == mode)
+        self.rows = mode in LIMIT
+        self.big = 14 if mode == "big" else 12 if mode == "small" else 13      # písmo názvu
+        self.mark = {"big": 21, "grid": 18, "small": 14, "list": 15, "compact": 11}[mode]
 
     def sizeHint(self, _o, _i):
-        return QSize(self.SIZE + 2 * self.PAD, self.SIZE + 54)
+        if self.rows:
+            return QSize(max(200, self.parent().viewport().width() - 8), self.size + (12 if self.mode == "list" else 10))
+        return QSize(self.size + 2 * self.PAD, self.size + (56 if self.mode == "big" else 50 if self.mode == "small" else 54))
+
+    def cover_at(self, r):
+        if self.rows:
+            return QRect(r.x() + 8, r.y() + (r.height() - self.size) // 2, self.size, self.size)
+        return QRect(r.x() + self.PAD, r.y() + self.PAD, self.size, self.size)
 
     def play_at(self, r):
-        return QPointF(r.x() + self.PAD + self.SIZE - 25, r.y() + self.PAD + self.SIZE - 25)
+        c = self.cover_at(r)
+        if self.rows:
+            return QPointF(c.x() + c.width() / 2, c.y() + c.height() / 2)
+        return QPointF(c.x() + self.size - self.mark - 7, c.y() + self.size - self.mark - 7)
+
+    def text(self, p, r, s, col, px, bold=False, right=False):
+        f = QFont(self.parent().font())
+        f.setPixelSize(px)
+        f.setBold(bold)
+        p.setFont(f)
+        p.setPen(QColor(col))
+        p.drawText(r, Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignRight if right else Qt.AlignmentFlag.AlignLeft),
+                   QFontMetrics(f).elidedText(s, Qt.TextElideMode.ElideRight, r.width()))
 
     def paint(self, p, o, i):
         it, v = i.data(Qt.ItemDataRole.UserRole), self.parent()
-        c = QRect(o.rect.x() + self.PAD, o.rect.y() + self.PAD, self.SIZE, self.SIZE)
-        hover = v.over == i.row()
+        c, hover = self.cover_at(o.rect), v.over == i.row()
         if hover or (v.hasFocus() and v.currentIndex() == i):
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(T["hover"]))
-            p.drawRoundedRect(QRectF(o.rect), 13, 13)
-        paint_cover(p, c, it, v.repaint_soon)
+            p.drawRoundedRect(QRectF(o.rect), 10 if self.rows else 13, 10 if self.rows else 13)
+        paint_cover(p, c, it, v.repaint_soon, 5 if self.mode == "compact" else 8 if self.size < 110 else 11, self.size >= 100)
         if hover:
-            play_mark(p, self.play_at(o.rect), 18)
-        f = QFont(v.font())
-        f.setPixelSize(13)
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(QColor(T["text"]))
-        w = self.SIZE - 2
-        p.drawText(QRect(c.x() + 1, c.bottom() + 6, w, 18), Qt.AlignmentFlag.AlignVCenter,
-                   QFontMetrics(f).elidedText(it["title"], Qt.TextElideMode.ElideRight, w))
-        f.setPixelSize(12)
-        f.setBold(False)
-        p.setFont(f)
-        p.setPen(QColor(T["muted"]))
-        p.drawText(QRect(c.x() + 1, c.bottom() + 23, w, 17), Qt.AlignmentFlag.AlignVCenter,
-                   QFontMetrics(f).elidedText(it["sub"], Qt.TextElideMode.ElideRight, w))
+            play_mark(p, self.play_at(o.rect), self.mark)
+        if self.rows:
+            x, w = c.right() + 12, 92
+            ts = it.get("tracks") or it["rows"]
+            info = fmt(sum(t.duration or 0 for t in ts))
+            if self.mode == "list" and it["kind"] != "song":
+                info, w = f"{len(ts)} {plural(len(ts))} · {info}", 170
+            room = o.rect.right() - 12 - w - x
+            self.text(p, QRect(o.rect.right() - 12 - w, o.rect.y(), w, o.rect.height()), info, T["muted"], 12, right=True)
+            if self.mode == "list":
+                self.text(p, QRect(x, c.y() + 4, room, 20), it["title"], T["text"], 13, True)
+                self.text(p, QRect(x, c.y() + 24, room, 18), it["sub"], T["muted"], 12)
+            else:
+                self.text(p, QRect(x, o.rect.y(), room // 2 - 10, o.rect.height()), it["title"], T["text"], 13, True)
+                self.text(p, QRect(x + room // 2, o.rect.y(), room // 2 - 10, o.rect.height()), it["sub"], T["muted"], 12)
+            return
+        w = self.size - 2
+        self.text(p, QRect(c.x() + 1, c.bottom() + 6, w, 18), it["title"], T["text"], self.big, True)
+        self.text(p, QRect(c.x() + 1, c.bottom() + 23, w, 17), it["sub"], T["muted"], self.big - 1)
 
 
 class Tiles(QListView):
@@ -194,21 +229,33 @@ class Tiles(QListView):
         self.m, self.d = TileModel(), TileDelegate(self)
         self.setModel(self.m)
         self.setItemDelegate(self.d)
-        self.setFlow(QListView.Flow.LeftToRight)
         self.setWrapping(False)
         self.setUniformItemSizes(True)
+        self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setSpacing(2)
         self.setMouseTracking(True)
         self.setHorizontalScrollMode(QListView.ScrollMode.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.setFixedHeight(self.d.sizeHint(None, None).height() + 6)
+        self.all = []
+        self.set_mode(store.get("home_view"))
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.t = QTimer(self)
         self.t.setSingleShot(True)
         self.t.setInterval(40)
         self.t.timeout.connect(self.viewport().update)
+
+    def set_mode(self, mode, whole=False):
+        """V seznamu jsou řádky pod sebou a jen prvních pár, dokud si posluchač neřekne o všechny."""
+        self.d.set_mode(mode if mode in [v[0] for v in VIEWS] else "grid")
+        rows = self.d.rows
+        self.setFlow(QListView.Flow.TopToBottom if rows else QListView.Flow.LeftToRight)
+        self.over = -1
+        self.m.set(self.all[:LIMIT[self.d.mode]] if rows and not whole else self.all)
+        h = self.d.sizeHint(None, None).height()
+        self.setFixedHeight((h + 4) * len(self.m.items) + 4 if rows else h + 6)
+        self.doItemsLayout()
 
     def repaint_soon(self):
         self.t.start()
@@ -276,10 +323,28 @@ class Shelf(QWidget):
         b.valueChanged.connect(lambda *_a: self.arrows())
         v.addLayout(h)
         v.addWidget(self.tiles)
+        self.whole = False
+        self.more = button("", None, self.toggle, "Ghost")
+        v.addLayout(Flow(self.more))
         self.tiles.opened.connect(page.open)
         self.tiles.played.connect(page.play)
         self.tiles.menu.connect(page.menu)
         self.arrows()
+
+    def set(self, items):
+        self.tiles.all = items
+        self.set_mode(store.get("home_view"))
+
+    def set_mode(self, mode):
+        self.tiles.set_mode(mode, self.whole)
+        n = len(self.tiles.all)
+        self.more.setVisible(self.tiles.d.rows and n > LIMIT[self.tiles.d.mode])
+        self.more.setText(_("Méně") if self.whole else _("Zobrazit vše ({n})").format(n=n))
+        self.arrows()
+
+    def toggle(self):
+        self.whole = not self.whole
+        self.set_mode(store.get("home_view"))
 
     def arrows(self):
         b = self.tiles.horizontalScrollBar()
@@ -381,6 +446,12 @@ class HomePage(Page):
         self.data, self.seed, self.gen, self.stale, self.busy, self.day = None, random.random(), 0, True, False, None
         self.shelves = []
         self.edit = button(_("Upravit"), "edit", self.customize, tip=_("Které řady se ukážou a v jakém pořadí"))
+        self.views = {}
+        for k, n, _px, ic in VIEWS:
+            b = tool(ic, _(n), lambda _c=False, k=k: self.set_view(k), 18, True)
+            self.views[k] = (b, ic)
+            self.head.addWidget(b)
+        self.head.addSpacing(6)
         self.head.addWidget(self.edit)
         self.stack = QStackedWidget()
         self.v.addWidget(self.stack, 1)
@@ -443,16 +514,45 @@ class HomePage(Page):
         self.stack.addWidget(d)
         self.it = None
         self.pl.changed.connect(self.on_track)
+        self.clock = QTimer(self)
+        self.clock.timeout.connect(self.midnight)
+        self.clock.start(60_000)
 
     def on_track(self):
         self.table.m.set_now(self.pl.current)
         self.stale = True           # „Naposledy hrané“ se přečte při příštím otevření
 
+    def set_view(self, k):
+        if k != store.get("home_view"):
+            store.put("home_view", k)
+            for s in self.shelves:
+                s.set_mode(k)
+        self.paint_icons()
+
+    def paint_icons(self):
+        off = theme.mix(T["muted"], T["surface"], .25)
+        for k, (b, ic) in self.views.items():
+            on = k == store.get("home_view")
+            b.setChecked(on)
+            b.setIcon(theme.icon(ic, T["accent"] if on else off, 18))
+
     # --- načítání ---
     def shown(self):
-        import datetime
-        if self.stale or self.day != datetime.date.today():
+        self.paint_icons()
+        if not self.midnight() and self.stale:
             self.load()
+
+    def midnight(self):
+        """Nový den: nové Daily Mixy i náhodné výběry, i když program běží přes noc."""
+        import datetime
+        if self.day in (None, datetime.date.today()):
+            return False
+        self.seed, self.album.it, self.playlist.it = random.random(), None, None
+        if self.isVisible():
+            self.load()
+        else:
+            self.stale = True
+        return True
 
     def dirty(self):
         """Knihovna nebo playlisty se změnily."""
@@ -481,7 +581,9 @@ class HomePage(Page):
         d = self.data
         empty = not d["rows"] and not d["lists"]
         self.welcome.setVisible(empty)
-        self.edit.setVisible(not empty)
+        if self.stack.currentIndex() == 0:
+            for w in self.top()[1:]:
+                w.setVisible(not empty)
         # náhodné karty se při každém obnovení nemění, jen když jejich hudba zmizela
         paths = {r.path for r in d["rows"]}
         for h, new in ((self.album, self.new_album), (self.playlist, self.new_playlist)):
@@ -489,6 +591,7 @@ class HomePage(Page):
                 new()
         pos = self.sc.verticalScrollBar().value()
         side = {s.sid: s.tiles.horizontalScrollBar().value() for s in self.shelves}
+        opened = {s.sid for s in self.shelves if s.whole}
         for s in self.shelves:
             self.rows.removeWidget(s)
             s.hide()
@@ -498,7 +601,8 @@ class HomePage(Page):
         for sid, name, items in d["shelves"]:
             s = Shelf(self, name or _(nm[sid]), sid)
             s.sid = sid
-            s.tiles.m.set(items)
+            s.whole = sid in opened
+            s.set(items)
             self.rows.addWidget(s)
             self.shelves.append(s)
 
@@ -553,12 +657,15 @@ class HomePage(Page):
         self.table.set(ts)
         self.table.setColumnHidden(0, it["kind"] != "album")      # v mixu čísla stop nic neříkají
         self.stack.setCurrentIndex(1)
-        for w in (self.h1, self.edit):
+        for w in self.top():
             w.hide()
+
+    def top(self):
+        return [self.h1, self.edit] + [b for b, _ic in self.views.values()]
 
     def back(self):
         self.stack.setCurrentIndex(0)
-        for w in (self.h1, self.edit):
+        for w in self.top():
             w.show()
 
     def save(self):

@@ -58,7 +58,8 @@ def test_translation():
                 radio_page.GENRES, radio_page.LANGS):
         s |= {n for _k, n in lst}
     from audioforge_app import home
-    s |= {n for _k, n, _on in home.SECTIONS}
+    from audioforge_app import home_page
+    s |= {n for _k, n, _on in home.SECTIONS} | {v[1] for v in home_page.VIEWS}
     s |= set(dialogs.IdentifyDialog.STAGES.values()) | set(dialogs.IdentifyDialog.COLS) - {""}
     s |= {x for p in settings_page.KEYS for x in p} | set(classic.ClassicWindow.TIPS.values())
     assert not s - set(i18n.EN) - SAME, s - set(i18n.EN) - SAME
@@ -457,9 +458,22 @@ def test_home():
     ps = [r.path for m in d1 for r in m["rows"]]
     assert len(ps) == len(set(ps)) and "/s/set.mp3" not in ps                       # nic dvakrát, žádné hodinové sety
     for m in d1:
-        assert 15 <= len(m["rows"]) <= 50 and len(m["covers"]) in (1, 4)
+        assert 25 <= len(m["rows"]) <= 50 and len(m["covers"]) in (1, 4)
         ar = [r.artist for r in m["rows"]]
         assert sum(x == y for x, y in zip(ar, ar[1:])) <= 3
+    # žánr, ve kterém je jediné album, není na mix; ani když má album spoustu hostů
+    one = [rows[0]._replace(path=f"/at/{n}.mp3", title=f"T{n}", artist="A*Teens" if n % 2 else f"A*Teens feat. Host {n}", album="Teen Spirit",
+                            genre="Europop", plays=20) for n in range(60)]
+    for day in range(40):
+        ms = home._make_daily(rows + one, f"d{day}", 1e9)
+        assert len(ms) == 6
+        for m in ms:
+            by = {r.path: r for r in rows + one}
+            rs = [by[x] for x in m["paths"]]
+            assert len(rs) >= 25 and max(Counter(map(home.lead, rs)).values()) <= 3 and max(Counter(r.album for r in rs).values()) <= 4
+        x = home.random_playlist(rows + one, [], random.Random(day), "vše")
+        assert max(Counter(map(home.lead, x["rows"])).values()) <= 3
+    assert home._make_daily(one, "d", 1e9) and len(home.lead(one[0])) == 7                 # malá knihovna: aspoň něco
     big = home.pick(home.songs(rows), 50, random.Random(1))
     assert max(Counter(r.artist for r in big).values()) <= 3
     key = [[r.path for r in m["rows"]] for m in d1]
@@ -505,6 +519,31 @@ def test_home():
     finally:
         W.pl.replace = keep
         del W.pl.__dict__["replace"]
+    # velikosti
+    hs = {}
+    for k, *_x in home_page.VIEWS:
+        pg.views[k][0].click()
+        QTest.qWait(40)
+        v = pg.shelves[2].tiles
+        hs[k] = v.d.sizeHint(None, None).height()
+        assert store.get("home_view") == k and pg.views[k][0].isChecked() and not W.grab().isNull()
+        n = home_page.LIMIT.get(k)
+        assert len(v.m.items) == (n or 20) and pg.shelves[2].more.isVisible() == bool(n)
+        if n:
+            last = v.visualRect(v.m.index(n - 1))
+            assert last.bottom() <= v.viewport().height() and last.right() <= v.viewport().width()     # nic neuříznuté
+            pg.shelves[2].more.click()
+            assert len(v.m.items) == 20 and v.visualRect(v.m.index(19)).bottom() <= v.height()
+            pg.shelves[2].more.click()
+            assert len(v.m.items) == n
+    assert hs["big"] > hs["grid"] > hs["small"] > hs["list"] > hs["compact"]
+    pg.views["grid"][0].click()
+    # půlnoc při puštěném programu
+    import datetime
+    pg.day, a0 = datetime.date(2000, 1, 1), pg.seed
+    pg.midnight()
+    assert pg.seed != a0 and pg.day == datetime.date.today()
+    wait(lambda: pg.album.it is not None)
     # úprava řad
     d = home_page.LayoutDialog(W, [("folk", "Folk")])
     assert d.ls.item(0).data(Qt.ItemDataRole.UserRole) == "daily"
