@@ -15,10 +15,12 @@ concurrency:
 
 env:
   QT_QPA_PLATFORM: offscreen
+  DEBIAN_FRONTEND: noninteractive
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     outputs:
       tag: ${{ steps.v.outputs.tag }}
       name: ${{ steps.v.outputs.name }}
@@ -38,9 +40,11 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q ffmpeg libegl1 libpulse0 libxkbcommon0 libdbus-1-3 fonts-noto-core
-          pip install PyQt6 numpy mutagen
+          for i in 1 2 3; do
+            sudo timeout 180 apt-get update -q && sudo -E timeout 240 apt-get install -y -q --no-install-recommends \
+              libegl1 libpulse0 libxkbcommon0 libdbus-1-3 libfontconfig1 && break
+          done
+          pip install PyQt6 numpy mutagen imageio-ffmpeg
       - name: Testy
         run: |
           set -e
@@ -54,8 +58,9 @@ jobs:
       - run: bash build.sh
       - name: Zkouška nainstalovaného balíčku
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q ./dist/*.deb
+          for i in 1 2 3; do
+            sudo timeout 180 apt-get update -q && sudo -E timeout 400 apt-get install -y -q ./dist/*.deb && break
+          done
           timeout 120 /usr/bin/audioforge --selftest
         env: { AUDIOFORGE_SELFTEST_LOG: /dev/stdout, PATH: "/usr/bin:/bin" }
       - uses: actions/upload-artifact@v4
