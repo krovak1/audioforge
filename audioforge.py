@@ -9,6 +9,7 @@
 import argparse
 import os
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from audioforge_app.config import VERSION  # noqa: E402
@@ -39,7 +40,15 @@ def main():
     i18n.set_language(i18n.detect(store.get("lang")))
     paths = [p if "://" in p else os.path.abspath(p) for p in a.paths]
     from audioforge_app.ui import main as gui
-    return gui(mode, paths, a.selftest)
+    r = gui(mode, paths, a.selftest)
+    for t in threading.enumerate():         # ukládání nahrávek z rádia
+        if t is not threading.current_thread() and not t.daemon:
+            t.join(60)
+    for f in (sys.stdout, sys.stderr):
+        if f:
+            f.flush()
+    # Všechno je uložené a zastavené. Python by teď rušil okna a zvuk v náhodném pořadí a Qt při tom občas spadlo.
+    os._exit(r)
 
 
 if __name__ == "__main__":

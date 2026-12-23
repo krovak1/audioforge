@@ -746,6 +746,9 @@ def hand_over(mode, paths):
     return True
 
 
+_alive = []         # okno a zvuk musí přežít až do konce procesu, viz konec audioforge.py
+
+
 def main(mode, paths, selftest=False):
     if os.name == "nt":
         import ctypes
@@ -763,6 +766,7 @@ def main(mode, paths, selftest=False):
     library.connect().close()
     w = MainWindow()
     srv = QLocalServer(app)
+    _alive.extend((app, w, srv))
     srv.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
 
     def incoming():

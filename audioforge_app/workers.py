@@ -57,6 +57,8 @@ def run(fn, done=None, fail=None, pool="main"):
     p.start(_Job(fn, s))
 
 
-def shutdown():
+def shutdown(ms=3000):
     for p in _pools.values():
         p.clear()
+    for p in _pools.values():       # rozdělaný zápis značek se nechá dokončit
+        p.waitForDone(ms)
