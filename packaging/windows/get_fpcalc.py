@@ -11,7 +11,7 @@ import zipfile
 
 VER = "1.6.2"
 URL = f"https://github.com/acoustid/chromaprint/releases/download/v{VER}/chromaprint-fpcalc-{VER}-windows-x86_64.zip"
-SHA256 = ""
+SHA256 = "b74369726676670af3ab0eadff45f960cf969fdf4a87a971ba37eaf8d530e874"
 
 
 def get(folder):

@@ -6,8 +6,8 @@ pkgdesc="AudioForge – přehrávač hudby a internetových rádií"
 arch=('any')
 url="https://github.com/krovak1/audioforge"
 license=('GPL-3.0-or-later')
-depends=('python' 'python-pyqt6' 'qt6-svg' 'qt6-multimedia' 'python-numpy' 'python-mutagen' 'ffmpeg')
-optdepends=('yt-dlp: přehrávání ze SoundCloudu' 'chromaprint: rozpoznávání hudby, když ho neumí ffmpeg' 'python-keyring: hesla v systémové klíčence')
+depends=('python' 'python-pyqt6' 'qt6-svg' 'qt6-multimedia' 'python-numpy' 'python-mutagen' 'ffmpeg' 'chromaprint')
+optdepends=('yt-dlp: přehrávání ze SoundCloudu' 'python-keyring: hesla v systémové klíčence')
 source=("audioforge-$pkgver.tar.gz")
 sha256sums=('SKIP')
 
