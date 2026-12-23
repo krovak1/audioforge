@@ -63,6 +63,8 @@ def set_colors(colors):
 
 
 ICONS = {
+    'left': '<path d="m14.5 5-7 7 7 7"/>', 'right': '<path d="m9.5 5 7 7-7 7"/>',
+    'home': '<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>',
     'lyrics': '<path d="M4 6h16M4 10.5h10M4 15h7M4 19.5h5"/><path d="M16.5 18.5v-7l4 1.6"/><circle cx="14.6" cy="18.5" r="1.9"/>',
     'search': '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
     'list': '<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.75" cy="6.5" r=".9"/><circle cx="4.75" cy="12" r=".9"/><circle cx="4.75" cy="17.5" r=".9"/>',
@@ -255,8 +257,9 @@ QPushButton#Danger:disabled {{ background: {t['border']}; color: {t['muted']}; }
 QPushButton#Ghost {{ background: transparent; border: none; color: {t['accent']}; padding: 6px 8px; }}
 QPushButton#Ghost:hover {{ background: {t['hover']}; }}
 QTreeWidget QPushButton#Ghost {{ padding: 0 8px; }}
+QListView#Shelf {{ background: transparent; border: none; padding: 0; }}
 QPushButton#Nav {{ background: transparent; border: none; border-left: 3px solid transparent; text-align: left;
-    padding: 8px 14px; border-radius: 10px; color: {t['muted']}; font-weight: 600; }}
+    padding: 6px 14px; border-radius: 10px; color: {t['muted']}; font-weight: 600; }}
 QPushButton#Nav:hover {{ background: {t['hover']}; color: {t['text']}; }}
 QPushButton#Nav:checked {{ background: {t['hover']}; color: {t['accent']}; border-left: 3px solid {t['accent']}; }}
 QLineEdit, QComboBox, QSpinBox {{ background: {t['surface2']}; border: 1px solid {t['border']};
@@ -332,6 +335,7 @@ QPushButton#Chip:checked {{ background: {t['accent']}; color: {on_accent()}; bor
 """
 
 TILES = {
+    "home": ("#f43f5e", "#8b5cf6"),
     "lyrics": ("#eab308", "#f97316"),
     "list": ("#14b8a6", "#0ea5e9"), "library": ("#f97316", "#f59e0b"), "radio": ("#ef4444", "#f97316"),
     "waves": ("#ff7a18", "#ff4d00"), "cloud": ("#38bdf8", "#2563eb"), "disc": ("#a855f7", "#ec4899"),
@@ -340,6 +344,8 @@ TILES = {
     "folder": ("#fbbf24", "#d97706"), "user": ("#8b5cf6", "#6366f1"), "rec": ("#ef4444", "#b91c1c"),
 }
 TINT = {
+    "left": "#60a5fa", "right": "#60a5fa",
+    "home": "#fb7185",
     "lyrics": "#facc15",
     "folder": "#fbbf24", "plus": "#22c55e", "minus": "#f87171", "trash": "#f87171", "play": "#22c55e", "stop": "#f87171",
     "next": "#38bdf8", "prev": "#38bdf8", "pause": "#fbbf24", "eject": "#fbbf24", "shuffle": "#a78bfa", "repeat": "#2dd4bf",

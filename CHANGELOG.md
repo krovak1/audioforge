@@ -1,5 +1,11 @@
 # Změny
 
+## 1.1.0
+
+- **Karta Domů:** náhodné album, náhodný playlist, šest Daily Mixů a řady s obaly (naposledy hrané, nově přidané, náhodný výběr, moje playlisty). Vše z místní knihovny. Řady jdou skrýt, přeskládat a přidat vlastní podle žánru.
+- Daily Mix se skládá podle žánrů a toho, co posloucháte. Přes den zůstává stejný, další den je nový.
+- Opraveno: loga stanic se v 1.0.3 stahovala jen po jednom.
+
 ## 1.0.3 – 23. 12. 2026
 
 - **Rozpoznávání podle zvuku** funguje, i když je MusicBrainz přetížený. Interpret, název, album, rok i číslo se berou rovnou z AcoustID.

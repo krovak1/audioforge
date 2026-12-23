@@ -18,6 +18,7 @@ from .dj_page import DjConsole
 from .i18n import tr as _
 from .mpris import Mpris, WinKeys
 from .pages import (CloudPage, DjPage, EqPage, LastfmPage, LibraryPage, PlaylistPage, SkinsPage, SoundCloudPage, VisPage)
+from .home_page import HomePage
 from .lyrics_page import LyricsPage
 from .radio_page import RadioPage
 from .settings_page import SettingsPage
@@ -239,6 +240,7 @@ class MainWindow(QMainWindow):
         self.stack = Pages()
         self.nav = {}
         for i, (key, name, ic, cls) in enumerate((
+                ("home", _("Domů"), "home", HomePage),
                 ("list", _("Playlist"), "list", PlaylistPage), ("lib", _("Knihovna"), "library", LibraryPage),
                 ("radio", _("Rádia"), "radio", RadioPage), ("sc", "SoundCloud", "waves", SoundCloudPage),
                 ("cloud", _("Cloud"), "cloud", CloudPage), ("dj", "Auto DJ", "disc", DjPage),
@@ -259,9 +261,9 @@ class MainWindow(QMainWindow):
             self.nav[key] = w
             self.pages[key] = cls(self)
             self.stack.addWidget(self.pages[key])
-            if i < 9:
-                w.setToolTip(f"{name}  (Ctrl+{i + 1})")
-                QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self).activated.connect(lambda k=key: self.go(k))
+            if i < 10:
+                w.setToolTip(f"{name}  (Ctrl+{i})")
+                QShortcut(QKeySequence(f"Ctrl+{i}"), self).activated.connect(lambda k=key: self.go(k))
         sv.addWidget(label(f"v{VERSION} {CHANNEL}".strip(), "Version"))
         h.addWidget(side)
         r = QVBoxLayout()
@@ -288,7 +290,7 @@ class MainWindow(QMainWindow):
         self.set_skin(store.get("theme"), first=True)
         self.apply_tray()
         self.shortcuts()
-        self.go("list")
+        self.go("home")
         self.anim = QTimer(self)
         self.anim.setTimerType(Qt.TimerType.PreciseTimer)
         self.anim.timeout.connect(self.frame)
@@ -359,6 +361,8 @@ class MainWindow(QMainWindow):
             self.back = key         # sem se vrací z textu
         for k, b in self.nav.items():
             b.setChecked(k == key)
+        if key == "home" and self.pages[key].isVisible():
+            self.pages[key].back()          # druhé klepnutí zavře otevřené album
         self.deck.setVisible(key != "mix")      # pult má vlastní ovládání a potřebuje místo
         self.stack.setCurrentWidget(self.pages[key])
         self.stack.updateGeometry()
@@ -485,6 +489,7 @@ class MainWindow(QMainWindow):
                 self.pl._load_cover(self.pl.current)
             if self.pages["lib"].loaded:
                 self.pages["lib"].reload()
+            self.pages["home"].dirty()
             self.toast(_("Značky uloženy: {n}").format(n=len(ch)))
 
     def dj_sort(self):

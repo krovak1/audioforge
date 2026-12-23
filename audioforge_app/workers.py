@@ -42,13 +42,14 @@ class _Relay(QObject):
 
 _alive = set()
 _pools = {}
+SINGLE = {"serial", "identify", "identify-auto", "home"}       # tady jde všechno po jednom
 
 
 def run(fn, done=None, fail=None, pool="main"):
     p = _pools.get(pool)
     if p is None:
         p = _pools[pool] = QThreadPool()
-        p.setMaxThreadCount(4 if pool == "main" else 1)
+        p.setMaxThreadCount(1 if pool in SINGLE else 4)
     s, r = _Sig(), _Relay(done, fail)
     r.sig = s
     _alive.add(r)

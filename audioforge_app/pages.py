@@ -161,6 +161,7 @@ class PlaylistPage(Page):
 
     # uložené playlisty
     def load_saved(self, pick=None):
+        self.app.pages["home"].dirty()
         self.saved.clear()
         self.saved.addItem(_("Uložené playlisty"))
         for f in sorted(os.listdir(playlist_dir()), key=str.lower):
@@ -342,6 +343,7 @@ class LibraryPage(Page):
         store.put("library", [x for x in store.get("library") if x != p])
         library.remove_root(p)
         self.reload()
+        self.app.pages["home"].dirty()
 
     def identify(self):
         ts = library.bare()
@@ -393,6 +395,7 @@ class LibraryPage(Page):
             self.scanb.setEnabled(True)
             if self.loaded:
                 self.reload()
+            self.app.pages["home"].dirty()
             if store.get("acoustid")["auto"] and not isinstance(r, Exception):
                 self.auto_identify()
             if isinstance(r, tuple) and (r[1] or not quiet):

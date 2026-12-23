@@ -1,0 +1,649 @@
+"""Karta Domů: náhodné album, náhodný playlist, Daily Mix a řady s obaly (podle Kinosálu)."""
+import hashlib
+import os
+import random
+from collections import OrderedDict
+
+from PyQt6.QtCore import QAbstractListModel, QModelIndex, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPixmap, QPolygonF
+from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QListView, QListWidget, QListWidgetItem,
+                             QScrollArea, QSizePolicy, QStackedWidget, QStyledItemDelegate, QVBoxLayout, QWidget)
+
+from . import home, playlistio, store, tags, theme, workers
+from .i18n import tr as _
+from .pages import Page, plural
+from .theme import T
+from .tracktable import TrackTable, playlist_dir
+from .widgets import Flow, button, card, fmt, hue, initials, label, safe_image, tool
+
+THUMB = 300
+
+
+class Covers:
+    """Náhledy obalů: paměť a disk. Soubory bývají na síti, proto se každý čte jen jednou."""
+    def __init__(self, limit=260):
+        self.mem, self.wait, self.limit = OrderedDict(), {}, limit
+
+    def get(self, key, ready):
+        if key in self.mem:
+            self.mem.move_to_end(key)
+            return self.mem[key]
+        if key in self.wait:
+            self.wait[key].add(ready)
+            return None
+        self.wait[key] = {ready}
+        path, mtime = key
+        f = os.path.join(store.data_dir("covers"), hashlib.sha1(f"{path}|{mtime}".encode("utf-8", "replace")).hexdigest() + ".jpg")
+
+        def job():
+            if os.path.exists(f):
+                with open(f, "rb") as h:
+                    b = h.read()
+                return safe_image(b, THUMB) if b else None
+            b = tags.cover(path)
+            im = safe_image(b, THUMB * 2) if b else None
+            if im is not None:
+                s = min(im.width(), im.height())
+                im = im.copy((im.width() - s) // 2, (im.height() - s) // 2, s, s)
+                if s > THUMB:
+                    im = im.scaled(THUMB, THUMB, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                im.save(f, "JPG", 88)
+            elif os.path.exists(path):      # bez obalu; odpojený disk se příště zkusí znovu
+                with open(f, "wb"):
+                    pass
+            return im
+
+        def done(im):
+            self.mem[key] = QPixmap.fromImage(im) if im is not None else None
+            while len(self.mem) > self.limit:
+                self.mem.popitem(last=False)
+            for cb in self.wait.pop(key, ()):
+                try:
+                    cb()
+                except RuntimeError:        # řada už neexistuje
+                    pass
+        workers.run(job, done, lambda _e: done(None), pool="covers")
+        return None
+
+
+COVERS = Covers()
+
+
+def paint_cover(p, r, it, ready, radius=11):
+    """Jeden obal, čtyři obaly, nebo barevný čtverec s iniciálami."""
+    p.save()
+    p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(r), radius, radius)
+    p.setClipPath(path)
+    pms = [COVERS.get(c, ready) for c in it["covers"]]
+    h = hue(it["title"] + it["kind"])
+    g = QLinearGradient(QPointF(r.topLeft()), QPointF(r.bottomRight()))
+    g.setColorAt(0, QColor.fromHsv(h, 150, 190))
+    g.setColorAt(1, QColor.fromHsv((h + 45) % 360, 190, 110))
+    p.fillRect(r, g)
+    if len(pms) == 4 and sum(x is not None for x in pms) >= 2:
+        w, hh = (r.width() + 1) // 2, (r.height() + 1) // 2
+        for i, pm in enumerate(pms):
+            if pm is not None:
+                p.drawPixmap(QRect(r.x() + i % 2 * w, r.y() + i // 2 * hh, w, hh), pm)
+    else:
+        pm = next((x for x in pms if x is not None), None)
+        if pm is not None:
+            p.drawPixmap(r, pm)
+        else:
+            f = QFont(p.font())
+            f.setPixelSize(max(12, int(r.height() * .34)))
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor(255, 255, 255, 225))
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, initials(it["title"]))
+    if it["kind"] == "mix":             # pruh s názvem mixu přes obaly
+        f = QFont(p.font())
+        f.setPixelSize(max(10, r.height() // 11))
+        f.setBold(True)
+        p.setFont(f)
+        b = QRectF(r.x(), r.bottom() - r.height() * .2, r.width(), r.height() * .2 + 1)
+        p.fillRect(b, QColor.fromHsv(h, 200, 120, 215))
+        p.setPen(QColor("#ffffff"))
+        p.drawText(b.adjusted(10, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                   QFontMetrics(f).elidedText(it["title"], Qt.TextElideMode.ElideRight, int(b.width() - 18)))
+    p.restore()
+
+
+def play_mark(p, c, rad, hot=True):
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(T["accent"]) if hot else QColor(0, 0, 0, 150))
+    p.drawEllipse(c, rad, rad)
+    p.setBrush(QColor(theme.on_accent() if hot else "#ffffff"))
+    s = rad * .46
+    p.drawPolygon(QPolygonF([QPointF(c.x() - s * .7, c.y() - s), QPointF(c.x() - s * .7, c.y() + s), QPointF(c.x() + s, c.y())]))
+    p.restore()
+
+
+class TileModel(QAbstractListModel):
+    def __init__(self):
+        super().__init__()
+        self.items = []
+
+    def rowCount(self, _p=QModelIndex()):
+        return len(self.items)
+
+    def data(self, i, role=Qt.ItemDataRole.DisplayRole):
+        it = self.items[i.row()]
+        if role == Qt.ItemDataRole.UserRole:
+            return it
+        if role in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleTextRole):
+            return f"{it['title']}\n{it['sub']}".strip()
+        return None
+
+    def set(self, items):
+        self.beginResetModel()
+        self.items = items
+        self.endResetModel()
+
+
+class TileDelegate(QStyledItemDelegate):
+    SIZE, PAD = 148, 7
+
+    def sizeHint(self, _o, _i):
+        return QSize(self.SIZE + 2 * self.PAD, self.SIZE + 54)
+
+    def play_at(self, r):
+        return QPointF(r.x() + self.PAD + self.SIZE - 25, r.y() + self.PAD + self.SIZE - 25)
+
+    def paint(self, p, o, i):
+        it, v = i.data(Qt.ItemDataRole.UserRole), self.parent()
+        c = QRect(o.rect.x() + self.PAD, o.rect.y() + self.PAD, self.SIZE, self.SIZE)
+        hover = v.over == i.row()
+        if hover or (v.hasFocus() and v.currentIndex() == i):
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(T["hover"]))
+            p.drawRoundedRect(QRectF(o.rect), 13, 13)
+        paint_cover(p, c, it, v.repaint_soon)
+        if hover:
+            play_mark(p, self.play_at(o.rect), 18)
+        f = QFont(v.font())
+        f.setPixelSize(13)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(T["text"]))
+        w = self.SIZE - 2
+        p.drawText(QRect(c.x() + 1, c.bottom() + 6, w, 18), Qt.AlignmentFlag.AlignVCenter,
+                   QFontMetrics(f).elidedText(it["title"], Qt.TextElideMode.ElideRight, w))
+        f.setPixelSize(12)
+        f.setBold(False)
+        p.setFont(f)
+        p.setPen(QColor(T["muted"]))
+        p.drawText(QRect(c.x() + 1, c.bottom() + 23, w, 17), Qt.AlignmentFlag.AlignVCenter,
+                   QFontMetrics(f).elidedText(it["sub"], Qt.TextElideMode.ElideRight, w))
+
+
+class Tiles(QListView):
+    """Vodorovná řada obalů. Klepnutí otevře, kolečko s trojúhelníkem nebo dvojklik pustí."""
+    opened, played = pyqtSignal(dict), pyqtSignal(dict)
+    menu = pyqtSignal(dict, QPoint)
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("Shelf")
+        self.over = -1
+        self.m, self.d = TileModel(), TileDelegate(self)
+        self.setModel(self.m)
+        self.setItemDelegate(self.d)
+        self.setFlow(QListView.Flow.LeftToRight)
+        self.setWrapping(False)
+        self.setUniformItemSizes(True)
+        self.setSpacing(2)
+        self.setMouseTracking(True)
+        self.setHorizontalScrollMode(QListView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setFixedHeight(self.d.sizeHint(None, None).height() + 6)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.t = QTimer(self)
+        self.t.setSingleShot(True)
+        self.t.setInterval(40)
+        self.t.timeout.connect(self.viewport().update)
+
+    def repaint_soon(self):
+        self.t.start()
+
+    def mouseMoveEvent(self, e):
+        i = self.indexAt(e.position().toPoint()).row()
+        if i != self.over:
+            self.over = i
+            self.viewport().update()
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if i >= 0 else Qt.CursorShape.ArrowCursor)
+
+    def leaveEvent(self, e):
+        self.over = -1
+        self.viewport().update()
+        super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        i = self.indexAt(e.position().toPoint())
+        super().mouseReleaseEvent(e)
+        if e.button() == Qt.MouseButton.LeftButton and i.isValid():
+            d = e.position() - self.d.play_at(self.visualRect(i))
+            it = self.m.items[i.row()]
+            (self.played if d.x() ** 2 + d.y() ** 2 <= 22 ** 2 or it["kind"] == "song" else self.opened).emit(it)
+
+    def contextMenuEvent(self, e):
+        i = self.indexAt(e.pos())
+        if i.isValid():
+            self.menu.emit(self.m.items[i.row()], e.globalPos())
+
+    def keyPressEvent(self, e):
+        i = self.currentIndex()
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and i.isValid():
+            self.opened.emit(self.m.items[i.row()])
+        else:
+            super().keyPressEvent(e)
+
+    def wheelEvent(self, e):
+        d = e.angleDelta()
+        if abs(d.x()) > abs(d.y()) or e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            b = self.horizontalScrollBar()
+            b.setValue(b.value() - (d.x() or d.y()))
+            e.accept()
+        else:
+            e.ignore()              # svislé kolečko posouvá celou stránku
+
+
+class Shelf(QWidget):
+    def __init__(self, page, title, sid):
+        super().__init__()
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(3)
+        h = QHBoxLayout()
+        h.addWidget(label(title, "H2"))
+        h.addStretch()
+        self.tiles = Tiles()
+        b = self.tiles.horizontalScrollBar()
+        if sid == "random":
+            h.addWidget(tool("shuffle", _("Jiný výběr"), page.reroll, 18))
+        self.l = tool("left", _("Posunout doleva"), lambda: b.setValue(b.value() - max(150, self.tiles.width() - 160)), 16)
+        self.r = tool("right", _("Posunout doprava"), lambda: b.setValue(b.value() + max(150, self.tiles.width() - 160)), 16)
+        h.addWidget(self.l)
+        h.addWidget(self.r)
+        b.rangeChanged.connect(lambda *_a: self.arrows())
+        b.valueChanged.connect(lambda *_a: self.arrows())
+        v.addLayout(h)
+        v.addWidget(self.tiles)
+        self.tiles.opened.connect(page.open)
+        self.tiles.played.connect(page.play)
+        self.tiles.menu.connect(page.menu)
+        self.arrows()
+
+    def arrows(self):
+        b = self.tiles.horizontalScrollBar()
+        self.l.setVisible(b.maximum() > 0)
+        self.r.setVisible(b.maximum() > 0)
+        self.l.setEnabled(b.value() > 0)
+        self.r.setEnabled(b.value() < b.maximum())
+
+
+class HeroCover(QWidget):
+    clicked = pyqtSignal()
+
+    def __init__(self, size):
+        super().__init__()
+        self.setFixedSize(size, size)
+        self.it = None
+
+    def set(self, it):
+        self.it = it
+        self.setCursor(Qt.CursorShape.PointingHandCursor if it else Qt.CursorShape.ArrowCursor)
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self.it and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
+
+    def paintEvent(self, _e):
+        if self.it:
+            p = QPainter(self)
+            paint_cover(p, self.rect(), self.it, self.update)
+            p.end()
+
+
+class Elided(QWidget):
+    """Popisek na jeden řádek, který se zkrátí a nerozšiřuje okno."""
+    def __init__(self, px, key, bold=False):
+        super().__init__()
+        self.s, self.key, self.px, self.bold = "", key, px, bold
+        self.setFixedHeight(int(px * 1.5))
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def set(self, s):
+        self.s = s
+        self.setToolTip(s)
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        f = QFont(self.font())
+        f.setPixelSize(self.px)
+        f.setBold(self.bold)
+        p.setFont(f)
+        p.setPen(QColor(T[self.key]))
+        p.drawText(self.rect(), Qt.AlignmentFlag.AlignVCenter, QFontMetrics(f).elidedText(self.s, Qt.TextElideMode.ElideRight, self.width()))
+        p.end()
+
+
+class Hero(QWidget):
+    """Velká karta nahoře: náhodné album nebo playlist s tlačítkem na jiný."""
+    def __init__(self, page, title, again):
+        super().__init__()
+        self.it = None
+        h = QHBoxLayout()
+        h.setContentsMargins(14, 14, 16, 14)
+        h.setSpacing(15)
+        self.cover = HeroCover(124)
+        self.cover.clicked.connect(lambda: page.open(self.it))
+        h.addWidget(self.cover)
+        v = QVBoxLayout()
+        v.setSpacing(1)
+        v.addWidget(Elided(12, "accent", True))
+        v.itemAt(0).widget().set(title)
+        self.title, self.sub, self.info = Elided(18, "text", True), Elided(13, "muted"), Elided(12, "muted")
+        for w in (self.title, self.sub, self.info):
+            v.addWidget(w)
+        v.addStretch()
+        self.b = [button(_("Přehrát"), "play", lambda: self.it and page.play(self.it), "Primary"),
+                  button(_("Jiné"), "shuffle", again)]
+        v.addLayout(Flow(*self.b))
+        h.addLayout(v, 1)
+        o = QHBoxLayout(self)
+        o.setContentsMargins(0, 0, 0, 0)
+        o.addWidget(card(h))
+
+    def set(self, it):
+        self.it = it
+        self.setVisible(it is not None)
+        if it:
+            self.cover.set(it)
+            self.title.set(it["title"])
+            self.sub.set(it["sub"])
+            ts = it.get("tracks") or it["rows"]
+            self.info.set(f"{len(ts)} {plural(len(ts))} · {fmt(sum(t.duration or 0 for t in ts))}")
+
+
+class HomePage(Page):
+    def __init__(self, app):
+        super().__init__(app, _("Domů"))
+        self.data, self.seed, self.gen, self.stale, self.busy, self.day = None, random.random(), 0, True, False, None
+        self.shelves = []
+        self.edit = button(_("Upravit"), "edit", self.customize, tip=_("Které řady se ukážou a v jakém pořadí"))
+        self.head.addWidget(self.edit)
+        self.stack = QStackedWidget()
+        self.v.addWidget(self.stack, 1)
+        # přehled
+        self.sc = QScrollArea()
+        self.sc.setWidgetResizable(True)
+        self.sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget()
+        self.sc.setWidget(body)
+        self.box = QVBoxLayout(body)
+        self.box.setContentsMargins(0, 0, 8, 0)
+        self.box.setSpacing(16)
+        w = QVBoxLayout()
+        w.setContentsMargins(26, 24, 26, 24)
+        w.setSpacing(12)
+        w.addWidget(label(_("Vítejte v AudioForge"), "H2"))
+        w.addWidget(label(_("Přidejte složku s hudbou a tady se objeví náhodná alba, Daily Mix a další výběry z vaší knihovny."), "Muted", True))
+        w.addLayout(Flow(button(_("Přidat složku"), "folder", lambda: app.pages["lib"].add_root(), "Primary")))
+        self.welcome = card(w)
+        self.welcome.hide()
+        self.box.addWidget(self.welcome)
+        self.heroes = QHBoxLayout()
+        self.heroes.setSpacing(14)
+        self.album = Hero(self, _("Náhodné album"), self.new_album)
+        self.playlist = Hero(self, _("Náhodný playlist"), self.new_playlist)
+        for x in (self.album, self.playlist):
+            x.hide()
+            self.heroes.addWidget(x, 1)
+        self.box.addLayout(self.heroes)
+        self.rows = QVBoxLayout()
+        self.rows.setSpacing(16)
+        self.box.addLayout(self.rows)
+        self.box.addStretch()
+        self.stack.addWidget(self.sc)
+        # obsah alba nebo mixu
+        d = QWidget()
+        v = QVBoxLayout(d)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(12)
+        h = QHBoxLayout()
+        h.setSpacing(16)
+        self.dcover = HeroCover(116)
+        h.addWidget(self.dcover)
+        c = QVBoxLayout()
+        c.setSpacing(1)
+        self.dtitle, self.dsub, self.dinfo = Elided(22, "text", True), Elided(13, "muted"), Elided(12, "muted")
+        for x in (self.dtitle, self.dsub, self.dinfo):
+            c.addWidget(x)
+        c.addStretch()
+        c.addLayout(Flow(button(_("Zpět"), "left", self.back), button(_("Přehrát"), "play", lambda: self.play(self.it), "Primary"),
+                         button(_("Zamíchat"), "shuffle", self.mixed),
+                         button(_("Přidat do playlistu"), "plus", lambda: self.pl.add(self.table.m.rows)),
+                         button("", "save", self.save, tip=_("Uložit jako playlist"))))
+        h.addLayout(c, 1)
+        v.addLayout(h)
+        self.table = TrackTable(["n", "title", "artist", "album", "duration"])
+        self.table.play.connect(lambda t: self.pl.replace(self.table.m.rows, start=t))
+        self.table.menu.connect(lambda ts, p: app.track_menu(ts, p, "library"))
+        v.addWidget(self.table, 1)
+        self.stack.addWidget(d)
+        self.it = None
+        self.pl.changed.connect(self.on_track)
+
+    def on_track(self):
+        self.table.m.set_now(self.pl.current)
+        self.stale = True           # „Naposledy hrané“ se přečte při příštím otevření
+
+    # --- načítání ---
+    def shown(self):
+        import datetime
+        if self.stale or self.day != datetime.date.today():
+            self.load()
+
+    def dirty(self):
+        """Knihovna nebo playlisty se změnily."""
+        self.stale = True
+        if self.isVisible():
+            self.load()
+
+    def reroll(self):
+        self.seed = random.random()
+        self.load()
+
+    def load(self):
+        import datetime
+        self.stale, self.day = False, datetime.date.today()
+        self.gen += 1
+        gen, seed = self.gen, self.seed
+        text = {"various": _("Různí interpreti"), "mix": _("{n} namátkou")}
+
+        def done(d):
+            if gen == self.gen:
+                self.data = d
+                self.fill()
+        workers.run(lambda: home.build(seed, playlist_dir(), text), done, lambda e: self.app.toast(str(e)), pool="home")
+
+    def fill(self):
+        d = self.data
+        empty = not d["rows"] and not d["lists"]
+        self.welcome.setVisible(empty)
+        self.edit.setVisible(not empty)
+        # náhodné karty se při každém obnovení nemění, jen když jejich hudba zmizela
+        paths = {r.path for r in d["rows"]}
+        for h, new in ((self.album, self.new_album), (self.playlist, self.new_playlist)):
+            if h.it is None or not any(r.path in paths for r in h.it["rows"]):
+                new()
+        pos = self.sc.verticalScrollBar().value()
+        side = {s.sid: s.tiles.horizontalScrollBar().value() for s in self.shelves}
+        for s in self.shelves:
+            self.rows.removeWidget(s)
+            s.hide()
+            s.deleteLater()
+        self.shelves = []
+        nm = {k: n for k, n, _on in home.SECTIONS}
+        for sid, name, items in d["shelves"]:
+            s = Shelf(self, name or _(nm[sid]), sid)
+            s.sid = sid
+            s.tiles.m.set(items)
+            self.rows.addWidget(s)
+            self.shelves.append(s)
+
+        def restore():
+            self.sc.verticalScrollBar().setValue(pos)
+            for s in self.shelves:
+                s.tiles.horizontalScrollBar().setValue(side.get(s.sid, 0))
+        QTimer.singleShot(0, restore)
+
+    def _other(self, old, make):
+        """Něco jiného než teď (když je z čeho vybírat)."""
+        it = None
+        for _i in range(8):
+            it = make()
+            if it is None or old is None or it["key"] != old["key"]:
+                break
+        return it
+
+    def new_album(self):
+        if self.data:
+            self.album.set(self._other(self.album.it, lambda: home.random_album(self.data["albums"], random)))
+
+    def new_playlist(self):
+        if self.data:
+            self.playlist.set(self._other(self.playlist.it, lambda: home.random_playlist(
+                self.data["rows"], self.data["lists"], random, _("Od všeho něco"))))
+
+    # --- co jde s výběrem dělat ---
+    def tracks(self, it):
+        return [tags.Track.from_dict(t.to_dict()) for t in it["tracks"]] if it.get("tracks") else home.tracks(it["rows"])
+
+    def play(self, it):
+        self.pl.replace(self.tracks(it))
+        self.app.toast(_("Hraje: {n}").format(n=it["title"]))
+
+    def mixed(self):
+        ts = list(self.table.m.rows)
+        random.shuffle(ts)
+        self.pl.replace(ts)
+
+    def menu(self, it, pos):
+        self.app.track_menu(self.tracks(it), pos, "library")
+
+    def open(self, it):
+        self.it = it
+        ts = self.tracks(it)
+        self.dcover.set(it)
+        self.dtitle.set(it["title"])
+        self.dsub.set(it["sub"])
+        self.dinfo.set(f"{len(ts)} {plural(len(ts))} · {fmt(sum(t.duration or 0 for t in ts))}")
+        self.table.m.now = self.pl.current
+        self.table.set(ts)
+        self.table.setColumnHidden(0, it["kind"] != "album")      # v mixu čísla stop nic neříkají
+        self.stack.setCurrentIndex(1)
+        for w in (self.h1, self.edit):
+            w.hide()
+
+    def back(self):
+        self.stack.setCurrentIndex(0)
+        for w in (self.h1, self.edit):
+            w.show()
+
+    def save(self):
+        from .recorder import safe_name, unique
+        n = self.it["title"] + (f" {self.day:%d.%m.}".rstrip(".") if self.it["kind"] == "mix" else "")
+        p = unique(os.path.join(playlist_dir(), safe_name(n) + ".m3u8"))
+        playlistio.save(p, self.table.m.rows, relative=False)
+        self.app.pages["list"].load_saved()
+        self.dirty()
+        self.app.toast(_("Playlist „{n}“ je uložený.").format(n=os.path.basename(p)[:-5]))
+
+    def customize(self):
+        gs = home.genres(home.songs(self.data["rows"])) if self.data else {}
+        if LayoutDialog(self, sorted(((k, n) for k, (n, rs) in gs.items() if len(rs) >= home.MIN_POOL), key=lambda x: x[0])).exec():
+            self.load()
+
+
+class LayoutDialog(QDialog):
+    """Pořadí a viditelnost řad, stejně jako v Kinosálu."""
+    def __init__(self, parent, genres):
+        super().__init__(parent)
+        self.setWindowTitle(_("Upravit kartu Domů"))
+        self.resize(470, 540)
+        self.names = {k: n for k, n in genres}
+        v = QVBoxLayout(self)
+        v.setContentsMargins(20, 18, 20, 16)
+        v.setSpacing(10)
+        v.addWidget(label(_("Upravit kartu Domů"), "H2"))
+        v.addWidget(label(_("Zaškrtnuté řady se ukážou. Pořadí změníte přetažením nebo šipkami."), "Muted", True))
+        self.ls = QListWidget()
+        self.ls.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.ls.setDefaultDropAction(Qt.DropAction.MoveAction)
+        v.addWidget(self.ls, 1)
+        self.rm = button(_("Odebrat žánr"), "trash", self.remove)
+        v.addLayout(Flow(button(_("Nahoru"), "up", lambda: self.move_row(-1)), button(_("Dolů"), None, lambda: self.move_row(1)), None, self.rm,
+                         stretch=False))
+        self.genre = QComboBox()
+        for k, n in genres:
+            self.genre.addItem(n, k)
+        add = button(_("Přidat žánr"), "plus", self.add)
+        add.setEnabled(bool(genres))
+        v.addLayout(Flow(self.genre, add))
+        v.addLayout(Flow(button(_("Výchozí"), "restore", lambda: self.fill([{"id": k, "on": on} for k, _n, on in home.SECTIONS])), None,
+                         button(_("Zrušit"), None, self.reject), button(_("Uložit"), "save", self.save, "Primary"), stretch=False))
+        self.ls.currentRowChanged.connect(lambda _r: self.sel())
+        self.fill(home.layout())
+
+    def item(self, sid, on):
+        nm = {k: n for k, n, _on in home.SECTIONS}
+        i = QListWidgetItem(_(nm[sid]) if sid in nm else _("Žánr: {n}").format(n=self.names.get(sid[6:], sid[6:])))
+        i.setData(Qt.ItemDataRole.UserRole, sid)
+        i.setFlags((i.flags() | Qt.ItemFlag.ItemIsUserCheckable) & ~Qt.ItemFlag.ItemIsDropEnabled)
+        i.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+        return i
+
+    def sid(self, r):
+        return self.ls.item(r).data(Qt.ItemDataRole.UserRole) if 0 <= r < self.ls.count() else ""
+
+    def fill(self, lay):
+        self.ls.clear()
+        for x in lay:
+            self.ls.addItem(self.item(x["id"], x["on"]))
+        self.ls.setCurrentRow(0)
+
+    def sel(self):
+        self.rm.setEnabled(self.sid(self.ls.currentRow()).startswith("genre:"))
+
+    def move_row(self, d):
+        r = self.ls.currentRow()
+        if r >= 0 and 0 <= r + d < self.ls.count():
+            self.ls.insertItem(r + d, self.ls.takeItem(r))
+            self.ls.setCurrentRow(r + d)
+
+    def remove(self):
+        if self.sid(self.ls.currentRow()).startswith("genre:"):
+            self.ls.takeItem(self.ls.currentRow())
+
+    def add(self):
+        s = "genre:" + self.genre.currentData()
+        r = next((r for r in range(self.ls.count()) if self.sid(r) == s), None)
+        if r is None:
+            r = 0
+            self.ls.insertItem(0, self.item(s, True))
+        self.ls.setCurrentRow(r)
+
+    def save(self):
+        store.put("home", [{"id": self.sid(r), "on": self.ls.item(r).checkState() == Qt.CheckState.Checked} for r in range(self.ls.count())])
+        self.accept()

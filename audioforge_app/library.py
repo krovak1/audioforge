@@ -19,8 +19,12 @@ def connect():
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("""CREATE TABLE IF NOT EXISTS tracks(path TEXT PRIMARY KEY, title TEXT, artist TEXT, album TEXT,
         albumartist TEXT, duration REAL, trackno INT, discno INT, year TEXT, genre TEXT, gain REAL,
-        mtime REAL, size INT, search TEXT, added REAL DEFAULT (strftime('%s','now')), plays INT DEFAULT 0, bare INT DEFAULT 0)""")
-    if "bare" not in [r[1] for r in db.execute("PRAGMA table_info(tracks)")]:
+        mtime REAL, size INT, search TEXT, added REAL DEFAULT (strftime('%s','now')), plays INT DEFAULT 0, bare INT DEFAULT 0, last REAL DEFAULT 0)""")
+    have = {r[1] for r in db.execute("PRAGMA table_info(tracks)")}
+    if "last" not in have:
+        db.execute("ALTER TABLE tracks ADD COLUMN last REAL DEFAULT 0")
+        db.commit()
+    if "bare" not in have:
         db.execute("ALTER TABLE tracks ADD COLUMN bare INT DEFAULT 0")
         db.execute("UPDATE tracks SET mtime=0")         # starší knihovna: při příštím skenu se značky přečtou znovu
         db.commit()
@@ -163,6 +167,6 @@ def stats():
 
 def played(path):
     db = connect()
-    db.execute("UPDATE tracks SET plays=plays+1 WHERE path=?", (path,))
+    db.execute("UPDATE tracks SET plays=plays+1, last=strftime('%s','now') WHERE path=?", (path,))
     db.commit()
     db.close()

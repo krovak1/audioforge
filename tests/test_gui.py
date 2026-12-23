@@ -17,7 +17,7 @@ app = QApplication([])
 app.setQuitOnLastWindowClosed(False)
 from audioforge_app import i18n, net, player, radio, skins, soundcloud, store, tags, theme, ui  # noqa: E402
 
-SAME = {"AcoustID…", "MusicBrainz…", "T", "#", "+ −", "Album", "Auto DJ", "Chillout", "Cloud", "Country", "Ctrl+W", "Dance", "F11", "Folk", "Hip hop",
+SAME = {"Daily Mix", "AcoustID…", "MusicBrainz…", "T", "#", "+ −", "Album", "Auto DJ", "Chillout", "Cloud", "Country", "Ctrl+W", "Dance", "F11", "Folk", "Hip hop",
         "House", "J", "Jazz", "L", "M", "Metal", "Neon", "Nextcloud / ownCloud", "Oldies", "Playlist", "Pop", "Retro 97",
         "Rock", "S / R", "Q W E / I O P", "BPM", "Techno", "Text", "Z  X  C  V  B", "← →", "pCloud (USA)", "Crossfader", "Flanger", "{n} s"}
 
@@ -57,6 +57,8 @@ def test_translation():
     for lst in ([(k, n) for k, n in pages.DjPage.STYLES], pages.LibraryPage.ORDER, pages.VisPage.NAMES, pages.LastfmPage.PERIODS, radio_page.ORDER,
                 radio_page.GENRES, radio_page.LANGS):
         s |= {n for _k, n in lst}
+    from audioforge_app import home
+    s |= {n for _k, n, _on in home.SECTIONS}
     s |= set(dialogs.IdentifyDialog.STAGES.values()) | set(dialogs.IdentifyDialog.COLS) - {""}
     s |= {x for p in settings_page.KEYS for x in p} | set(classic.ClassicWindow.TIPS.values())
     assert not s - set(i18n.EN) - SAME, s - set(i18n.EN) - SAME
@@ -429,6 +431,98 @@ def test_lyrics_scroll():
     v.set(Lyrics([(None, f"řádek {i}") for i in range(50)]))
     run_to(50, 0)
     assert v.y == 0                                                                 # rádio: délka není známá
+
+
+def test_home():
+    from collections import Counter
+    import random
+    from audioforge_app import home, home_page, library
+    pg = W.pages["home"]
+    W.go("home")
+    wait(lambda: pg.data is not None)
+    db = library.connect()
+    gs = ("House", "Rock/Pop", "Trance", "Folk", "Jazz", "Metal", "Techno", "")
+    for a in range(64):
+        for n in range(1, 9):
+            t = tags.Track(path=f"/hudba/{a}/{n}.mp3", title=f"Skladba {a}-{n}", artist=f"Interpret {a // 2}", album=f"Album {a}", duration=200,
+                           trackno=n, year=str(1975 + a), genre=gs[a % 8])
+            db.execute("INSERT INTO tracks(path,title,artist,album,albumartist,duration,trackno,year,genre,mtime,added,plays,last) VALUES(?,?,?,?,'',?,?,?,?,1,?,?,?)",
+                       (t.path, t.title, t.artist, t.album, t.duration, n, t.year, t.genre, a * 86400, a % 5, 9 if a == 7 else 0))
+    db.execute("INSERT INTO tracks(path,title,artist,album,albumartist,duration,genre,mtime,added) VALUES('/s/set.mp3','Hodinový set','DJ','','',4000,'House',1,1)")
+    db.commit()
+    db.close()
+    rows = home.load()
+    d1 = home.daily(rows, "2026-12-23", 1e9)
+    assert len(d1) == 6 and [m["title"] for m in d1][:2] == ["Daily Mix 1", "Daily Mix 2"]
+    ps = [r.path for m in d1 for r in m["rows"]]
+    assert len(ps) == len(set(ps)) and "/s/set.mp3" not in ps                       # nic dvakrát, žádné hodinové sety
+    for m in d1:
+        assert 15 <= len(m["rows"]) <= 50 and len(m["covers"]) in (1, 4)
+        ar = [r.artist for r in m["rows"]]
+        assert sum(x == y for x, y in zip(ar, ar[1:])) <= 3
+    big = home.pick(home.songs(rows), 50, random.Random(1))
+    assert max(Counter(r.artist for r in big).values()) <= 3
+    key = [[r.path for r in m["rows"]] for m in d1]
+    assert [[r.path for r in m["rows"]] for m in home.daily(home.load(), "2026-12-23")] == key       # přes den stejné
+    assert [[r.path for r in m["rows"]] for m in home.daily(rows, "2026-12-24")] != key               # zítra jiné
+    gone = {r.path for r in d1[0]["rows"][:40]}
+    left = [r for r in rows if r.path not in gone]
+    home.daily(rows, "2026-12-25")
+    assert all(r.path not in gone for m in home.daily(left, "2026-12-25") for r in m["rows"])
+    als = home.albums(rows, "různí")
+    assert [r.trackno for r in next(a for a in als if a["title"] == "Album 3")["rows"]] == list(range(1, 9))
+    # stránka
+    from audioforge_app import playlistio, tracktable
+    playlistio.save(os.path.join(tracktable.playlist_dir(), "Můj výběr.m3u8"), home.tracks(rows[:5]), relative=False)
+    W.pages["list"].load_saved()
+    wait(lambda: [s.sid for s in pg.shelves] == ["daily", "recent", "added", "random", "saved"])
+    assert pg.shelves[1].tiles.m.items[0]["title"] == "Album 7" and pg.shelves[2].tiles.m.items[0]["title"] == "Album 63"
+    assert pg.album.isVisible() and pg.playlist.isVisible()
+    for h in (pg.album, pg.playlist):
+        k = h.it["key"]
+        for _i in range(25):
+            h.b[1].click()
+        for _i in range(5):
+            old = h.it["key"]
+            h.b[1].click()
+            assert h.it["key"] != old, k
+    got = []
+    W.pl.replace, keep = (lambda ts, play=True, start=None: got.append((ts, start))), W.pl.replace
+    try:
+        pg.album.b[0].click()
+        assert [t.path for t in got[-1][0]] == [r.path for r in pg.album.it["rows"]]
+        v = pg.shelves[0].tiles
+        pg.sc.ensureWidgetVisible(v)
+        QTest.qWait(60)
+        r = v.visualRect(v.m.index(0))
+        QTest.mouseClick(v.viewport(), Qt.MouseButton.LeftButton, pos=v.d.play_at(r).toPoint())
+        assert len(got) == 2 and len(got[-1][0]) == len(v.m.items[0]["rows"]) and pg.stack.currentIndex() == 0
+        QTest.mouseClick(v.viewport(), Qt.MouseButton.LeftButton, pos=r.topLeft() + QPoint(40, 40))
+        assert pg.stack.currentIndex() == 1 and len(pg.table.m.rows) == len(v.m.items[0]["rows"]) and len(got) == 2
+        assert not W.grab().isNull()
+        W.nav["home"].click()
+        assert pg.stack.currentIndex() == 0
+    finally:
+        W.pl.replace = keep
+        del W.pl.__dict__["replace"]
+    # úprava řad
+    d = home_page.LayoutDialog(W, [("folk", "Folk")])
+    assert d.ls.item(0).data(Qt.ItemDataRole.UserRole) == "daily"
+    d.ls.item(0).setCheckState(Qt.CheckState.Unchecked)
+    d.add()
+    d.save()
+    pg.load()
+    wait(lambda: [s.sid for s in pg.shelves][:2] == ["genre:folk#folk", "recent"])
+    store.put("home", [])
+    db = library.connect()
+    db.execute("DELETE FROM tracks WHERE path LIKE '/hudba/%' OR path LIKE '/s/%'")
+    db.commit()
+    db.close()
+    os.remove(os.path.join(tracktable.playlist_dir(), "Můj výběr.m3u8"))
+    W.pages["list"].load_saved()
+    wait(lambda: not pg.shelves)
+    assert pg.welcome.isVisible() and not pg.album.isVisible()
+    W.go("list")
 
 
 def test_identify_dialog():
