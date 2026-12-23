@@ -14,7 +14,7 @@ from .widgets import Flow, button, card, label
 
 KEYS = [("Z  X  C  V  B", "Předchozí, přehrát, pauza, stop, další (jako ve Winampu)"), ("Mezerník", "Přehrát nebo pozastavit"),
         ("← →", "Přetočit o 5 sekund"), ("+ −", "Hlasitost"), ("J", "Skočit na skladbu"), ("L", "Otevřít soubory"),
-        ("S / R", "Náhodně / opakovat"), ("M", "Mixnout teď"), ("F11", "Vizualizace na celou obrazovku"), ("Ctrl+W", "Klasické okno")]
+        ("S / R", "Náhodně / opakovat"), ("M", "Mixnout teď"), ("Q W E / I O P", "DJ pult: cue, přehrát, sync decku A / B"), ("F11", "Vizualizace na celou obrazovku"), ("Ctrl+W", "Klasické okno")]
 
 
 class SettingsPage(Page):
@@ -71,6 +71,7 @@ class SettingsPage(Page):
         f.addRow(_("Jazyk"), self.lang)
         f.addRow(_("Velikost klasického okna"), self.scale)
         b.addLayout(f)
+        check(b, _("Vyhlazovat pixelové skiny Winampu"), "classic_smooth", lambda: app.classic.update())
         check(b, _("Ikona v oznamovací oblasti"), "tray", app.apply_tray)
         check(b, _("Zavřením okna jen schovat do oznamovací oblasti"), "close_to_tray")
         check(b, _("Oznámit novou skladbu, když je okno schované"), "notify")

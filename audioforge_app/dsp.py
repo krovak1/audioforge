@@ -13,21 +13,36 @@ PRESETS = {
 TAPS, NFFT = 2048, 8192
 
 
-def response(gains, preamp, rate):
-    """Minimálně fázový FIR filtr podle 10 pásem (bez slyšitelného zpoždění)."""
+def _fir(db):
+    """Minimálně fázový FIR filtr z křivky v dB (bez slyšitelného zpoždění)."""
     n = 8192
-    f = np.fft.rfftfreq(n, 1 / rate)
-    db = np.interp(np.log(np.maximum(f, 1)), np.log(BANDS), np.asarray(gains, float)) + preamp
-    k = np.ones(9) / 9
-    db[40:-40] = np.convolve(db, k, "same")[40:-40]
-    lm = np.log(10 ** (db / 20))
-    c = np.fft.irfft(lm, n)
+    c = np.fft.irfft(np.log(10 ** (db / 20)), n)
     w = np.zeros(n)
     w[0] = w[n // 2] = 1
     w[1:n // 2] = 2
     h = np.fft.irfft(np.exp(np.fft.rfft(c * w)), n)[:TAPS]
     h[-256:] *= np.linspace(1, 0, 256)
     return np.fft.rfft(h, NFFT)[:, None].astype(np.complex64)
+
+
+def response(gains, preamp, rate):
+    """Desetipásmový ekvalizér."""
+    f = np.fft.rfftfreq(8192, 1 / rate)
+    db = np.interp(np.log(np.maximum(f, 1)), np.log(BANDS), np.asarray(gains, float)) + preamp
+    db[40:-40] = np.convolve(db, np.ones(9) / 9, "same")[40:-40]
+    return _fir(db)
+
+
+def channel(low, mid, high, sweep, rate):
+    """Kanál mixpultu: tři pásma v dB a filtr (−1 = dolní propust zavřená, 0 = vypnuto, 1 = horní propust)."""
+    f = np.maximum(np.fft.rfftfreq(8192, 1 / rate), 4)
+    lo, hi = 1 / (1 + (f / 250) ** 4), 1 / (1 + (2500 / f) ** 4)
+    db = low * lo + high * hi + mid * np.maximum(0, 1 - lo - hi)
+    if sweep > .02:
+        db -= 10 * np.log10(1 + (20 * 400 ** sweep / f) ** 8)
+    elif sweep < -.02:
+        db -= 10 * np.log10(1 + (f / (18000 * 120 ** sweep)) ** 8)
+    return _fir(np.maximum(db, -70))
 
 
 class Equalizer:
@@ -39,6 +54,10 @@ class Equalizer:
 
     def set(self, on, preamp, gains):
         self.new = (bool(on), response(gains, preamp, self.rate) if on else None)
+
+    def curve(self, H):
+        """Přímo hotová křivka (kanál mixpultu); None = beze změny zvuku."""
+        self.new = (H is not None, H)
 
     def _filt(self, x, H):
         if H is None:

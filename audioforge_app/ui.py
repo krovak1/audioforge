@@ -8,12 +8,13 @@ from PyQt6.QtCore import QLibraryInfo, QSize, Qt, QTimer, QTranslator, pyqtSigna
 from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
-                             QMessageBox, QPushButton, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
+                             QMessageBox, QPushButton, QStackedWidget, QStyleFactory, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from . import i18n, library, lastfm, player, playlistio, skins, soundcloud, store, tags, theme, workers
 from .classic import ClassicWindow
 from .config import APP_NAME, CHANNEL, VERSION
 from .dialogs import JumpDialog, TagDialog
+from .dj_page import DjConsole
 from .i18n import tr as _
 from .mpris import Mpris, WinKeys
 from .pages import (CloudPage, DjPage, EqPage, LastfmPage, LibraryPage, PlaylistPage, SkinsPage, SoundCloudPage, VisPage)
@@ -31,7 +32,7 @@ class DeckBar(QWidget):
         super().__init__()
         self.app, self.pl = app, app.pl
         o = QVBoxLayout(self)
-        o.setContentsMargins(24, 18, 24, 2)
+        o.setContentsMargins(20, 16, 20, 2)
         v = QVBoxLayout()
         v.setContentsMargins(15, 15, 15, 11)
         v.setSpacing(9)
@@ -66,7 +67,7 @@ class DeckBar(QWidget):
         r.addWidget(tool("stop", _("Zastavit"), self.pl.stop, 21, fill=True))
         r.addWidget(tool("next", _("Další"), self.pl.next, 22, fill=True))
         r.addWidget(tool("eject", _("Otevřít soubory"), app.open_files, 21))
-        r.addSpacing(12)
+        r.addSpacing(6)
         self.shuf = tool("shuffle", _("Náhodně"), self.do_shuffle, 21, True)
         self.rep = tool("repeat", _("Opakovat"), self.do_repeat, 21, True)
         self.dj = tool("disc", "Auto DJ", self.do_dj, 21, True)
@@ -75,19 +76,21 @@ class DeckBar(QWidget):
         self.rec = tool("rec", _("Nahrávat rádio do MP3"), app.toggle_rec, 21)
         for w in (self.shuf, self.rep, self.dj, self.eq, self.love, self.rec):
             r.addWidget(w)
-        r.addStretch()
+        r.addStretch(2)
         self.mute = tool("volume", _("Ztlumit"), self.do_mute, 20)
         self.vol = ClickSlider(0, 100, store.get("volume"), _("Hlasitost"))
-        self.vol.setFixedWidth(120)
+        self.vol.setMinimumWidth(64)
+        self.vol.setMaximumWidth(150)
         self.vol.valueChanged.connect(self.on_vol)
         self.bal = ClickSlider(-100, 100, store.get("balance"), _("Vyvážení vlevo a vpravo"), center=True)
-        self.bal.setFixedWidth(64)
+        self.bal.setMinimumWidth(46)
+        self.bal.setMaximumWidth(70)
         self.bal.valueChanged.connect(self.pl.set_balance)
         r.addWidget(self.mute)
-        r.addWidget(self.vol)
+        r.addWidget(self.vol, 3)
         r.addSpacing(8)
         r.addWidget(label("L", "Version"))
-        r.addWidget(self.bal)
+        r.addWidget(self.bal, 1)
         r.addWidget(label("R", "Version"))
         r.addSpacing(6)
         r.addWidget(tool("window", _("Klasické okno"), app.to_classic, 21))
@@ -187,6 +190,13 @@ class DeckBar(QWidget):
         self.t2.setText(fmt(d) if d else _("živě") if t and t.live else "–:––")
 
 
+class Pages(QStackedWidget):
+    """Nejmenší šířka podle všech stránek (okno neposkakuje), výška jen podle té zobrazené."""
+    def minimumSizeHint(self):
+        w = max(self.widget(i).minimumSizeHint().width() for i in range(self.count()))
+        return QSize(w, self.currentWidget().minimumSizeHint().height())
+
+
 class MainWindow(QMainWindow):
     call = pyqtSignal(object)       # spustí funkci v hlavním vlákně
 
@@ -197,7 +207,6 @@ class MainWindow(QMainWindow):
         self.art, self.really, self.pages = "", False, {}
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(theme.app_icon())
-        self.setMinimumSize(1010, 660)
         self.setAcceptDrops(True)
         root = QWidget()
         root.setObjectName("Root")
@@ -225,13 +234,13 @@ class MainWindow(QMainWindow):
         b.addStretch()
         sv.addLayout(b)
         sv.addSpacing(14)
-        self.stack = QStackedWidget()
+        self.stack = Pages()
         self.nav = {}
         for i, (key, name, ic, cls) in enumerate((
                 ("list", _("Playlist"), "list", PlaylistPage), ("lib", _("Knihovna"), "library", LibraryPage),
                 ("radio", _("Rádia"), "radio", RadioPage), ("sc", "SoundCloud", "waves", SoundCloudPage),
                 ("cloud", _("Cloud"), "cloud", CloudPage), ("dj", "Auto DJ", "disc", DjPage),
-                ("eq", _("Ekvalizér"), "eq", EqPage), ("vis", _("Vizualizace"), "eye", VisPage),
+                ("mix", _("DJ pult"), "turn", DjConsole), ("eq", _("Ekvalizér"), "eq", EqPage), ("vis", _("Vizualizace"), "eye", VisPage),
                 ("lastfm", "Last.fm", "scrob", LastfmPage), ("skins", _("Skiny"), "palette", SkinsPage),
                 ("set", _("Nastavení"), "settings", SettingsPage))):
             if key == "set":
@@ -261,6 +270,11 @@ class MainWindow(QMainWindow):
         self._toast = Toast(root)
         self.pl.toast.connect(self.toast)
         self.classic = ClassicWindow(self.pl)
+        # Styl a barvy se nastavují jen vlastním oknům. Kdyby platily pro celou aplikaci, přebarvily by i systémové
+        # dialogy KDE (výběr souborů), které běží uvnitř programu.
+        fusion = QStyleFactory.create("Fusion")
+        for w in (self, self.classic):
+            w.setStyle(fusion)
         self.classic.leave.connect(self.to_modern)
         self.classic.openFiles.connect(self.open_files)
         self.classic.menuAt.connect(self.classic_menu)
@@ -289,7 +303,7 @@ class MainWindow(QMainWindow):
                 QApplication.instance().installNativeEventFilter(self.keys)
         g = store.get("geometry")
         if isinstance(g, list) and len(g) == 4 and all(isinstance(x, int) for x in g):
-            self.resize(max(1010, g[2]), max(660, g[3]))
+            self.resize(max(900, g[2]), max(600, g[3]))
         else:
             self.resize(1200, 820)
         self.pl.load_queue()
@@ -324,7 +338,9 @@ class MainWindow(QMainWindow):
         self.apply_style()
 
     def apply_style(self):
-        QApplication.instance().setStyleSheet(theme.stylesheet())
+        css = theme.stylesheet()
+        self.setStyleSheet(css)
+        self.classic.setStyleSheet(css)
         for w in self.nav.values():
             w.setIcon(theme.QIcon(theme.tile(w.ic, 25)))
         for b in self.findChildren(QAbstractButton):
@@ -338,7 +354,9 @@ class MainWindow(QMainWindow):
     def go(self, key):
         for k, b in self.nav.items():
             b.setChecked(k == key)
+        self.deck.setVisible(key != "mix")      # pult má vlastní ovládání a potřebuje místo
         self.stack.setCurrentWidget(self.pages[key])
+        self.stack.updateGeometry()
         self.pages[key].shown()
 
     def toast(self, s):
@@ -361,6 +379,8 @@ class MainWindow(QMainWindow):
         self.deck.step()
         if self.pages["dj"].isVisible():
             self.pages["dj"].step()
+        if self.pages["mix"].isVisible():
+            self.pages["mix"].step()
 
     # --- přidávání hudby ---
     def open_files(self):
@@ -421,12 +441,18 @@ class MainWindow(QMainWindow):
                   ("next", _("Přehrát jako další"), lambda: self.pl.add(ts, at=self.pl.index() + 1))]
         m.append(("list", _("Uložit do playlistu"), saved + [("plus", _("Nový playlist…"), lambda: self.pages["list"].add_to_saved(ts))]))
         m.append(None)
+        if ts[0].kind in ("file", "dav", "sc"):
+            m.append(("turn", _("Do DJ pultu"), [(None, f"Deck {n}", lambda i=i: self.to_deck(i, ts[0])) for i, n in enumerate("AB")]))
         if files:
             m += [("edit", _("Upravit značky (ID3)…"), lambda: self.edit_tags(files)),
                   ("folder", _("Otevřít složku"), lambda: open_folder_of(files[0].path))]
         if where == "playlist":
             m += [None, ("x", _("Odebrat z playlistu"), lambda: self.pl.remove(ts))]
         styled_menu(self, m).exec(pos)
+
+    def to_deck(self, i, t):
+        self.go("mix")
+        self.pages["mix"].load(i, t)
 
     def edit_tags(self, ts):
         d = TagDialog(self, ts)
@@ -559,6 +585,8 @@ class MainWindow(QMainWindow):
             self.hide()
             return
         r = self.pages["radio"].recs
+        if self.pages["mix"].mix.rec:
+            self.pages["mix"].toggle_rec()
         if r and not self.really and QMessageBox.question(self, APP_NAME, _("Zrovna se nahrává rádio. Opravdu skončit?")) \
                 != QMessageBox.StandardButton.Yes:
             e.ignore()
@@ -615,7 +643,8 @@ class MainWindow(QMainWindow):
                 QShortcut(QKeySequence(k), self).activated.connect(fn)
 
     def _key(self, fn):
-        if not isinstance(QApplication.focusWidget(), QLineEdit):
+        # na DJ pultu by mezerník a spol. pustily běžný přehrávač do setu
+        if not isinstance(QApplication.focusWidget(), QLineEdit) and not self.pages["mix"].isVisible():
             fn()
 
     def jump(self):
@@ -701,7 +730,6 @@ def main(mode, paths, selftest=False):
     app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)
-    app.setStyle("Fusion")
     if not selftest and hand_over(mode, paths):
         return 0
     if i18n.language() == "cs":

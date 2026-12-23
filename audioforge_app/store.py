@@ -11,10 +11,10 @@ DEFAULTS = {
     "eq_on": False, "eq_preamp": 0.0, "eq_bands": [0.0] * 10, "eq_presets": {},
     "library": [], "tray": True, "close_to_tray": False, "resume": True, "notify": True,
     "vis": "bars", "vis_big": "bars", "time_left": False, "classic": False, "classic_scale": 2,
-    "classic_eq": False, "classic_pl": True,
+    "classic_eq": False, "classic_pl": True, "classic_smooth": True,
     "radio_fav": [], "radio_logos": True, "radio_filter": {}, "record_dir": "",
     "lastfm": {"key": "", "secret": "", "session": "", "user": "", "scrobble": True, "radio": False},
-    "clouds": [], "last_index": -1, "last_pos": 0.0,
+    "clouds": [], "dj": {"style": "auto", "beats": 16, "limit": 8, "play": 0, "smart": False, "phones": "", "sharp": True}, "last_index": -1, "last_pos": 0.0,
 }
 _cfg = None
 _lock = threading.RLock()

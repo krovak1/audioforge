@@ -1,5 +1,6 @@
 """Stránky: Playlist, Knihovna, Cloud, SoundCloud, Auto DJ, Ekvalizér, Vizualizace, Last.fm, Skiny."""
 import os
+import threading
 import time
 import webbrowser
 
@@ -8,8 +9,9 @@ from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit,
                              QListWidget, QListWidgetItem, QMessageBox, QScrollArea, QSplitter, QVBoxLayout, QWidget)
 
-from . import dsp, lastfm, library, mscrob, playlistio, skins, soundcloud, store, theme, webdav, workers
+from . import autodj, dsp, lastfm, library, mscrob, playlistio, skins, soundcloud, store, theme, webdav, workers
 from .dialogs import CloudDialog, SkinDialog
+from .djwidgets import MixBar, Platter
 from .i18n import tr as _
 from .recorder import safe_name, unique
 from .tags import Track
@@ -66,6 +68,7 @@ class PlaylistPage(Page):
         self.head.addWidget(self.saved)
         self.head.addWidget(button(_("Uložit"), "save", self.save_as, tip=_("Uložit jako playlist")))
         self.q = search_box(_("Hledat v playlistu"), self.refresh, 120)
+        self.q.setMinimumWidth(120)
         self.v.addLayout(self._bar())
         self.table = TrackTable(["n", "title", "artist", "album", "duration"], drag=True)
         self.table.empty = _("Přetáhněte sem hudbu nebo složky, případně klikněte na Přidat soubory.")
@@ -102,9 +105,9 @@ class PlaylistPage(Page):
             ("x", _("Odebrat duplicity"), self.dups),
             None,
             ("trash", _("Smazat uložený playlist"), self.del_saved)]).exec(more.mapToGlobal(more.rect().bottomLeft())))
-        self.stat = label("", "Muted")
+        self.stat = self.sub
         return Flow(button(_("Přidat soubory"), "plus", a.open_files, "Primary"), button(_("Přidat složku"), "folder", a.open_folder),
-                    button(_("Vyčistit"), "trash", self.clear), more, None, self.stat, self.q, stretch=False)
+                    button(_("Vyčistit"), "trash", self.clear), more, self.q, stretch=False)
 
     def shown(self):
         self.table.show_track(self.pl.current)
@@ -235,7 +238,8 @@ class LibraryPage(Page):
         self.order.activated.connect(lambda _i: self.load_tracks())
         self.scanb = button(_("Aktualizovat"), "update", self.scan)
         self.v.addLayout(Flow(button(_("Přidat složku"), "folder", self.add_root, "Primary"), self.scanb,
-                              button(_("Složky"), "list", self.roots), None, self.genre, self.order, self.q, stretch=False))
+                              button(_("Složky"), "list", self.roots), None, self.genre, self.order, stretch=False))
+        self.v.addWidget(self.q)
         self.artists, self.albums = QListWidget(), QListWidget()
         self.artists.currentRowChanged.connect(lambda _i: self.load_albums())
         self.albums.currentRowChanged.connect(lambda _i: self.load_tracks())
@@ -364,13 +368,19 @@ class LibraryPage(Page):
 
 class CloudPage(Page):
     def __init__(self, app):
-        super().__init__(app, _("Cloud"), _("pCloud, Nextcloud a další přes WebDAV"))
+        super().__init__(app, _("Cloud"), _("OneDrive, pCloud, Nextcloud a další"))
         self.acc, self.path, self.gen = None, "/", 0
         self.cb = QComboBox()
         self.cb.setMinimumWidth(200)
         self.cb.activated.connect(lambda _i: self.go("/"))
         self.where = label("", "Muted")
-        self.v.addLayout(Flow(button(_("Připojit cloud"), "plus", self.add, "Primary"), self.cb,
+        self.addb = button(_("Připojit cloud"), "plus", None, "Primary")
+        self.addb.clicked.connect(lambda: styled_menu(self, [
+            ("cloud", "OneDrive", self.add_onedrive), ("cloud", "pCloud", lambda: self.add(0)),
+            ("cloud", "Nextcloud / ownCloud", lambda: self.add(2)), ("cloud", _("Jiný WebDAV"), lambda: self.add(3))])
+            .exec(self.addb.mapToGlobal(self.addb.rect().bottomLeft())))
+        self.cancel = None
+        self.v.addLayout(Flow(self.addb, self.cb,
                               tool("trash", _("Odpojit účet"), self.remove), tool("up", _("O složku výš"), self.up),
                               self.where, None, button(_("Přehrát složku"), "play", lambda: self.whole(True)),
                               button(_("Přidat složku"), "plus", lambda: self.whole(False)), stretch=False))
@@ -388,7 +398,7 @@ class CloudPage(Page):
             self.cb.addItem(f"{a['name']} – {a['user']}", a["id"])
         self.cb.setCurrentIndex(max(0, self.cb.findData(pick)) if self.cb.count() else -1)
         self.cb.setVisible(self.cb.count() > 0)
-        self.ls.empty = "" if self.cb.count() else _("Připojte pCloud nebo jiné úložiště a hudbu z něj přehrávejte bez stahování.")
+        self.ls.empty = "" if self.cb.count() else _("Připojte OneDrive, pCloud nebo jiné úložiště a hudbu z něj přehrávejte bez stahování.")
         self.ls.m.set([])
         self.done_first = False
 
@@ -396,8 +406,34 @@ class CloudPage(Page):
         if self.cb.count() and not self.done_first:
             self.go("/")
 
-    def add(self):
-        d = CloudDialog(self)
+    def add_onedrive(self):
+        """Přihlášení v prohlížeči; heslo AudioForge nikdy nevidí."""
+        from . import onedrive
+        if self.cancel:
+            self.cancel.set()
+        ev = self.cancel = threading.Event()
+        self.ls.m.set([])
+        self.ls.empty = _("Přihlaste se v prohlížeči k účtu Microsoft. Pak se tu složky objeví samy.")
+        self.ls.viewport().update()
+
+        def done(a):
+            if self.cancel is ev:
+                self.cancel = None
+            self.fill(a["id"])
+            self.go("/")
+            self.app.toast(_("OneDrive je připojený: {n}").format(n=a["user"]))
+
+        def fail(e):
+            if self.cancel is ev:
+                self.cancel = None
+                self.fill()
+                self.shown()
+                self.app.toast(_("Přihlášení vypršelo, zkuste to znovu.") if str(e) == "cancel" else
+                               _("Přihlášení se nepovedlo: {e}").format(e=e))
+        workers.run(lambda: onedrive.connect(lambda u: self.app.call.emit(lambda: webbrowser.open(u)), ev), done, fail, pool="login")
+
+    def add(self, kind=0):
+        d = CloudDialog(self, kind)
         if d.exec() and d.acc:
             self.fill(d.acc["id"])
             self.go("/")
@@ -558,29 +594,74 @@ def copy(t):
 
 
 class DjPage(Page):
+    STYLES = [("auto", "Podle skladeb"), ("bass", "Prohodit basy"), ("smooth", "Plynule prolnout"), ("filter", "Odlet přes filtr"),
+              ("echo", "Ozvěna"), ("cut", "Střih na dobu")]
+
     def __init__(self, app):
         super().__init__(app, "Auto DJ", _("srovná rytmus a skladby smíchá jako na diskotéce"))
+        c = store.get("dj")
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget()
+        sc.setWidget(body)
+        self.v.addWidget(sc, 1)
+        self.v = QVBoxLayout(body)
+        self.v.setContentsMargins(0, 0, 4, 0)
+        self.v.setSpacing(10)
         self.on = button(_("Zapnout Auto DJ"), "disc", self.toggle, "Primary")
         self.now = button(_("Mixnout teď"), "next", self.pl.mix_now, tip=_("Přejde na další skladbu na nejbližším taktu"))
-        self.len = QComboBox()
-        for n in (8, 16, 32, 64):
-            self.len.addItem(_("{n} dob").format(n=n), n)
-        self.len.setCurrentIndex(1)
-        self.len.activated.connect(self.set_len)
         self.v.addLayout(Flow(self.on, self.now, button(_("Srovnat podle tempa a tóniny"), "list", app.dj_sort), None,
-                              label(_("Délka přechodu"), "Muted"), self.len, stretch=False))
-        self.a, self.b = DeckView("A", 0), DeckView("B", 1)
-        self.v.addWidget(self.a)
-        self.v.addWidget(self.b)
+                              button(_("DJ pult"), "turn", lambda: app.go("mix"), tip=_("Mixovat ručně na gramofonech")), stretch=False))
+        g = QGridLayout()
+        g.setContentsMargins(14, 9, 14, 9)
+        g.setHorizontalSpacing(12)
+        g.setVerticalSpacing(3)
+
+        def combo(col, name, key, rows, tip=""):
+            w = QComboBox()
+            for n, v in rows:
+                w.addItem(n, v)
+            w.setCurrentIndex(max(0, w.findData(c[key])))
+            w.activated.connect(lambda _i: self.opt(key, w.currentData()))
+            w.setToolTip(tip)
+            g.addWidget(label(name, "Muted"), 0, col)
+            g.addWidget(w, 1, col)
+            g.setColumnStretch(col, 1)
+        combo(0, _("Přechod"), "style", [(_(n), k) for k, n in self.STYLES], _("Podle skladeb: ladí-li, prohodí basy, jinak přejde přes filtr."))
+        combo(1, _("Délka přechodu"), "beats", [(_("{n} dob").format(n=n), n) for n in (8, 16, 32, 64)])
+        combo(2, _("Hrát ze skladby"), "play", [(_("celou"), 0)] + [(_("{n} s").format(n=n), n) for n in (45, 60, 90, 120, 180)])
+        combo(3, _("Změna tempa nejvýš"), "limit", [(f"{n} %", n) for n in (4, 6, 8, 12, 16)])
+        sm = QCheckBox(_("Vybírat další\npodle ladění"))
+        sm.setToolTip(_("Z playlistu vybere skladbu, která tempem a tóninou sedí nejlíp."))
+        sm.setChecked(c["smart"])
+        sm.toggled.connect(lambda v: self.opt("smart", v))
+        g.addWidget(sm, 0, 4, 2, 1)
+        self.v.addWidget(card(g))
+        self.a, self.b, self.plats = DeckView("A", 0), DeckView("B", 1), []
+        for i, d in enumerate((self.a, self.b)):
+            p = Platter(None, i, small=True)
+            p.setFixedSize(112, 112)
+            self.plats.append(p)
+            h = QHBoxLayout()
+            h.setSpacing(10)
+            h.addWidget(p)
+            h.addWidget(d, 1)
+            d.setMinimumHeight(112)
+            self.v.addLayout(h)
+            if i == 0:
+                self.bar = MixBar()
+                self.v.addWidget(self.bar)
         self.info = label("", "H3", True)
         self.v.addWidget(self.info)
-        self.v.addWidget(label(_("Tempo se srovná do 8 % jako posuvníkem na gramofonu, v půlce přechodu se prohodí basy "
-                                 "a rychlost se pak nenápadně vrátí. Když se tempa liší víc, skladba skončí ozvěnou a nová "
-                                 "nastoupí na první dobu."), "Muted", True))
-        self.table = TrackTable(["title", "artist", "duration"])
+        self.table = TrackTable(["title", "artist", "bpm", "key", "duration"])
+        self.table.m.info = self.pl.dj_info
+        self.table.setMinimumHeight(150)
         self.table.play.connect(self.pl.play)
+        self.table.menu.connect(lambda ts, p: app.track_menu(ts, p, "playlist"))
         self.table.empty = _("Naplňte playlist hudbou.")
         self.v.addWidget(self.table, 1)
+        self.covers = [None, None]
         self.pl.listChanged.connect(self.refresh)
         self.pl.changed.connect(self.refresh)
         self.pl.analysis.connect(lambda _t: self.refresh())
@@ -589,43 +670,75 @@ class DjPage(Page):
     def shown(self):
         self.refresh()
 
-    def set_len(self):
-        self.pl.dj_beats = self.len.currentData()
+    def opt(self, k, v):
+        store.get("dj")[k] = v
+        store.save()
         self.pl.reprepare()
+        QTimer.singleShot(400, self.refresh)
 
     def toggle(self):
         self.pl.set_dj(not self.pl.dj)
         self.refresh()
+
+    def _cover(self, i, t):
+        if self.covers[i] is t:
+            return
+        self.covers[i] = t
+        self.plats[i].set_cover(None)
+        if t is not None and t.kind == "file":
+            from .tags import cover
+            workers.run(lambda: cover(t.path), lambda b: self.covers[i] is t and self.plats[i].set_cover(b), pool="images")
 
     def refresh(self):
         self.on.setText(" " + (_("Vypnout Auto DJ") if self.pl.dj else _("Zapnout Auto DJ")))
         if not self.isVisible():
             return
         i = self.pl.index()
-        self.table.set(self.pl.items[i + 1:i + 40] if i >= 0 else self.pl.items[:40])
+        self.table.set(self.pl.items[i + 1:i + 60] if i >= 0 else self.pl.items[:60])
         a, b = self.pl.current, self.pl.next_track
+        self._cover(0, a)
+        self._cover(1, b)
         da, db = (self.pl.dj_info.get(t.path) if t else None for t in (a, b))
         s = ""
         if self.pl.engine.tr:
             s = _("Mixuju…")
         elif da and db and self.pl.dj:
-            from . import autodj
-            if autodj.matchable(da, db):
+            c = store.get("dj")
+            if c["style"] != "echo" and autodj.matchable(da, db, c["limit"] / 100):
                 pc = (autodj.ratio(da["bpm"], db["bpm"]) - 1) * 100
                 k = [_("tóniny ladí"), _("tóniny se snesou"), _("tóniny se tlučou")][autodj.key_distance(da["key"], db["key"])]
                 s = _("Plynulý mix: deck B pojede o {p:+.1f} %, {k}.").format(p=pc, k=k)
+            elif c["style"] == "echo":
+                s = _("Skladba skončí ozvěnou a nová nastoupí na první dobu.")
             else:
                 s = _("Tempa jsou moc daleko od sebe, přechod bude s ozvěnou.")
+        elif not self.pl.dj:
+            s = _("Zapněte Auto DJ a skladby z playlistu na sebe budou navazovat v rytmu.")
         self.info.setText(s)
         self.step()
 
     def step(self):
-        a, b, pl = self.pl.current, self.pl.next_track, self.pl
-        inf = pl.dj_info
+        pl = self.pl
+        a, b, inf, tr = pl.current, pl.next_track, pl.dj_info, pl.engine.tr
         p = getattr(pl, "dj_plan", None)
         mark = (p.out_at, p.out_at + p.length) if p and p.out_at and pl.dj and b else None
-        self.a.set(a, inf.get(a.path) if a else None, pl.position() if a else 0, mark)
+        pos = pl.position() if a and pl.state != "stopped" else 0
+        play = pl.state == "playing"
+        if tr:      # během mixu se točí oba gramofony
+            x = tr.progress
+            pa, pb = tr.out.pos / tr.rate, tr.inc.pos / tr.rate
+            ta, tb = tr.out.track, tr.inc.track
+            self.a.set(ta, inf.get(ta.path), pa)
+            self.b.set(tb, inf.get(tb.path), pb)
+            self.plats[0].state(pa, ta.duration, True)
+            self.plats[1].state(pb, tb.duration, True)
+            self.bar.set(x, True)
+            return
+        self.a.set(a, inf.get(a.path) if a else None, pos, mark)
         self.b.set(b, inf.get(b.path) if b else None)
+        self.plats[0].state(pos, a.duration if a else 0, play)
+        self.plats[1].state(0, 0, False)
+        self.bar.set(0.0, False)
 
 
 class EqPage(Page):
@@ -638,8 +751,7 @@ class EqPage(Page):
         self.pre = QComboBox()
         self.pre.setMinimumWidth(190)
         self.pre.activated.connect(self.preset)
-        self.v.addLayout(Flow(self.on, 12, label(_("Předvolba"), "Muted"), self.pre, button(_("Uložit vlastní"), "save", self.save),
-                              button(_("Smazat vlastní"), "trash", self.delete), None,
+        self.v.addLayout(Flow(self.on, 12, label(_("Předvolba"), "Muted"), self.pre, tool("save", _("Uložit vlastní"), self.save), tool("trash", _("Smazat vlastní"), self.delete), None,
                               button(_("Vynulovat"), "restore", self.reset), stretch=False))
         h = QHBoxLayout()
         h.setContentsMargins(20, 18, 20, 14)
@@ -745,13 +857,14 @@ class VisPage(Page):
         super().__init__(app, _("Vizualizace"))
         self.chips = {}
         row = Flow(stretch=False)
+        row.setSpacing(5)
         for k, n in self.NAMES:
             b = button(_(n), None, lambda k=k: self.pick(k), "Chip")
             b.setCheckable(True)
             self.chips[k] = b
             row.addWidget(b)
         row.addStretch()
-        row.addWidget(button(_("Na celou obrazovku"), "full", self.full, "Primary", tip="F11"))
+        row.addWidget(button("", "full", self.full, "Primary", tip=_("Na celou obrazovku") + " (F11)"))
         self.v.addLayout(row)
         self.vis = BigVis(self.pl)
         self.vis.leave.connect(self.full)
@@ -822,6 +935,8 @@ class LastfmPage(Page):
                    "off": button(_("Vypnout zápis"), "power", self.ms_off),
                    "pano": button("Pano Scrobbler", "external",
                                   lambda: webbrowser.open("https://kawaiidango.github.io/pano-scrobbler/"))}
+        for b in self.ob.values():
+            b.hide()            # ukáže se jen to, co má zrovna smysl
         o.addLayout(Flow(*self.ob.values()))
         self.ms_wait = False
         self.ocard = card(o)
@@ -844,7 +959,8 @@ class LastfmPage(Page):
         self.sr.setChecked(c["radio"])
         self.sc.toggled.connect(lambda v: self.opt("scrobble", v))
         self.sr.toggled.connect(lambda v: self.opt("radio", v))
-        a.addLayout(Flow(self.sc, 16, self.sr))
+        a.addWidget(self.sc)
+        a.addWidget(self.sr)
         self.acard = card(a)
         self.v.addWidget(self.acard)
         self.stats = QWidget()

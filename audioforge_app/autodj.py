@@ -192,10 +192,17 @@ def matchable(a, b, limit=.08):
     return "grid_out" in a and "grid_in" in b and abs(ratio(a["bpm"], b["bpm"]) - 1) <= limit
 
 
-def plan(a, b, beats=16, now=None, limit=.08):
-    """(Plan, začátek další skladby v s). now = mixnout co nejdřív od této pozice."""
+STYLES = ("auto", "bass", "smooth", "filter", "echo", "cut")
+
+
+def plan(a, b, beats=16, now=None, limit=.08, style="auto", latest=None):
+    """(Plan, začátek další skladby v s). now = mixnout co nejdřív od této pozice,
+    latest = nejpozději začít tady (hraje se jen část skladby)."""
     from .engine import Plan
-    if matchable(a, b, limit):
+    if style == "auto":         # tóniny se tlučou: krátce přes filtr, jinak dlouhé prolnutí s prohozením basů
+        clash = key_distance(a.get("key"), b.get("key")) == 2
+        style, beats = ("filter", min(beats, 16)) if clash else ("bass", beats)
+    if style != "echo" and matchable(a, b, limit):
         r = ratio(a["bpm"], b["bpm"])
         beat = 60 / a["bpm"]
         length = beats * beat
@@ -207,6 +214,8 @@ def plan(a, b, beats=16, now=None, limit=.08):
         if now is None:
             end = max(a["grid_out"], min(a["out"], a["full_out"] + length * .5))
             want = end - length
+            if latest is not None:
+                want = min(want, latest)
         else:
             want = now
         g = a["grid_out"]
@@ -215,7 +224,9 @@ def plan(a, b, beats=16, now=None, limit=.08):
         if out_at < 0 or out_at + length > a["dur"]:
             out_at = max(0, out_at - bar) if out_at > bar else out_at
         # skutečné tempo b po vynásobení: Plan počítá speed = bpm_out / bpm_in
-        return Plan("beat", out_at, length, beat, a["bpm"], a["bpm"] / r), max(0.0, start_in)
+        return Plan("beat", out_at, length, beat, a["bpm"], a["bpm"] / r, style), max(0.0, start_in)
+    if now is None and latest is not None and latest < a["out"] - 8:
+        now = latest
     if now is not None or "grid_out" in a and a["conf"] > 2:
         beat = 60 / a["bpm"] if a.get("bpm") else .5
         if "grid_out" in a:

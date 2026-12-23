@@ -162,7 +162,7 @@ jobs:
           files: out/*
           overwrite_files: true
           body: |
-            První beta AudioForge, přehrávače hudby a internetových rádií pro Linux a Windows.
+            Přehrávač hudby a internetových rádií pro Linux a Windows. Novinky jsou v [seznamu změn](https://github.com/krovak1/audioforge/blob/main/CHANGELOG.md).
 
             - **Fedora:** `sudo dnf install ./audioforge-*.rpm`
             - **Debian, Ubuntu, Kubuntu:** `sudo apt install ./audioforge_*.deb`

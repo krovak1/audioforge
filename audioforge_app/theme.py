@@ -98,6 +98,7 @@ ICONS = {
     'cloud': '<path d="M7 18.5a4.3 4.3 0 0 1-.6-8.5 6 6 0 0 1 11.6 1.2 3.7 3.7 0 0 1-.6 7.3z"/>',
     'waves': '<path d="M3 10.500v3M6.600 7v10M10.200 9.500v5M13.800 4v16M17.400 8v8M21 10.500v3"/>',
     'eq': '<path d="M6 3.5v6M6 14v6.5M12 3.5V12M12 16.5v4M18 3.5v3M18 11v9.5"/><path d="M3.8 11.8h4.4M9.8 14.2h4.4M15.8 8.8h4.4"/>',
+    'turn': '<circle cx="10" cy="13" r="7.500"/><circle cx="10" cy="13" r="2"/><path d="M20.500 3.500v7L15.500 16"/><circle cx="20.500" cy="3.500" r="1.200"/>',
     'disc': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.4"/><path d="M12 6.2A5.8 5.8 0 0 0 6.2 12"/>',
     'palette': '<path d="M12 3a9 9 0 1 0 0 18c1.6 0 2-1 1.5-2.1-.6-1.3.1-2.6 1.6-2.6H17a4 4 0 0 0 4-4C21 7 17 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="11" cy="7.3" r="1"/><circle cx="15.8" cy="8.6" r="1"/>',
     'prev': '<path d="M18.5 5v14L8.5 12z"/><path d="M5.5 5v14"/>',
@@ -324,6 +325,7 @@ QSlider::sub-page:horizontal {{ border-radius: 2px; background: qlineargradient(
 QSlider::handle:horizontal {{ width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; background: {t['text']}; }}
 QSlider::handle:horizontal:hover {{ background: {t['accent']}; }}
 QSlider#Center::sub-page:horizontal {{ background: {t['border']}; }}
+QPushButton#Pad {{ border-radius: 6px; padding: 0 2px; font-size: 11px; font-weight: 700; }}
 QPushButton#Chip {{ border-radius: 14px; padding: 5px 13px; color: {t['muted']}; }}
 QPushButton#Chip:checked {{ background: {t['accent']}; color: {on_accent()}; border-color: {t['accent']}; }}
 """
@@ -331,7 +333,7 @@ QPushButton#Chip:checked {{ background: {t['accent']}; color: {on_accent()}; bor
 TILES = {
     "list": ("#14b8a6", "#0ea5e9"), "library": ("#f97316", "#f59e0b"), "radio": ("#ef4444", "#f97316"),
     "waves": ("#ff7a18", "#ff4d00"), "cloud": ("#38bdf8", "#2563eb"), "disc": ("#a855f7", "#ec4899"),
-    "eq": ("#22c55e", "#14b8a6"), "eye": ("#6366f1", "#a855f7"), "scrob": ("#f43f5e", "#be123c"),
+    "eq": ("#22c55e", "#14b8a6"), "turn": ("#22b8f0", "#ff8a1f"), "eye": ("#6366f1", "#a855f7"), "scrob": ("#f43f5e", "#be123c"),
     "palette": ("#ec4899", "#f59e0b"), "settings": ("#64748b", "#475569"), "music": ("#0ea5e9", "#6366f1"),
     "folder": ("#fbbf24", "#d97706"), "user": ("#8b5cf6", "#6366f1"), "rec": ("#ef4444", "#b91c1c"),
 }

@@ -19,7 +19,7 @@ from audioforge_app import i18n, net, player, radio, skins, soundcloud, store, t
 
 SAME = {"#", "+ −", "Album", "Auto DJ", "Chillout", "Cloud", "Country", "Ctrl+W", "Dance", "F11", "Folk", "Hip hop",
         "House", "J", "Jazz", "L", "M", "Metal", "Neon", "Nextcloud / ownCloud", "Oldies", "Playlist", "Pop", "Retro 97",
-        "Rock", "S / R", "Techno", "Text", "Z  X  C  V  B", "← →", "pCloud (USA)"}
+        "Rock", "S / R", "Q W E / I O P", "BPM", "Techno", "Text", "Z  X  C  V  B", "← →", "pCloud (USA)", "Crossfader", "Flanger", "{n} s"}
 
 
 def offline(*_a, **_k):
@@ -54,7 +54,7 @@ def test_translation():
                 s |= {c.value for c in ast.walk(n.args[0]) if isinstance(c, ast.Constant) and isinstance(c.value, str)}
     s |= set(dsp.PRESETS) | set(theme.THEME_NAMES.values()) | {n for n, _u in webdav.PRESETS}
     s |= set(tracktable.COLS.values()) | set(dialogs.LABELS.values()) | set(dialogs.COLOR_NAMES.values())
-    for lst in (pages.LibraryPage.ORDER, pages.VisPage.NAMES, pages.LastfmPage.PERIODS, radio_page.ORDER,
+    for lst in ([(k, n) for k, n in pages.DjPage.STYLES], pages.LibraryPage.ORDER, pages.VisPage.NAMES, pages.LastfmPage.PERIODS, radio_page.ORDER,
                 radio_page.GENRES, radio_page.LANGS):
         s |= {n for _k, n in lst}
     s |= {x for p in settings_page.KEYS for x in p} | set(classic.ClassicWindow.TIPS.values())
@@ -88,6 +88,12 @@ def test_play_queue():
     assert [t.title for t in W.pl.items] == ["Dva", "Tři", "Jedna"]
     W.pages["list"].sort("title")
     assert [t.title for t in W.pl.items] == ["Dva", "Jedna", "Tři"]
+
+
+def test_many_skips():
+    for i in range(12):         # po každém přeskočení musí zvuk zase běžet
+        W.pl.play(W.pl.items[i % 3])
+        wait(lambda: W.pl.state == "playing" and .1 < W.pl.position() < 3, 4000)
 
 
 def test_bad_file():
@@ -192,6 +198,76 @@ def test_dj():
     W.pl.mix_now()
     wait(lambda: W.pl.current.path == b, 12000)
     W.pl.set_dj(False)
+
+
+def test_console():
+    a, b = (tone(f"mx/{n}.wav", 30, 300) for n in "ab")
+    c = W.pages["mix"]
+    W.pl.replace([tags.read(a), tags.read(b)])
+    wait(lambda: W.pl.state == "playing")
+    W.go("mix")
+    assert not W.deck.isVisible()
+    c.load(0, W.pl.items[0])
+    c.load(1, W.pl.items[1])
+    wait(lambda: c.mix.a.pcm is not None and c.mix.b.pcm is not None, 20000)
+    A, B = c.panels
+    A.play.click()
+    wait(lambda: c.mix.a.secs() > 1)
+    assert W.pl.engine.dj is c.mix and W.pl.state == "stopped"      # pult převzal zvuk
+    W._key(W.pl.toggle)
+    W.pl.toggle()
+    W.pl.next()
+    QTest.qWait(150)
+    assert W.pl.engine.dj is c.mix                                     # mezerník ani klávesy set nepřeruší
+    p = A.plat
+    r = p._geo()[1]
+    m = p._geo()[0].toPoint()
+    from PyQt6.QtCore import QPoint
+    QTest.mousePress(p, Qt.MouseButton.LeftButton, pos=m + QPoint(int(r * .7), 0))
+    QTest.qWait(200)
+    assert c.mix.a.scratch is not None and abs(c.mix.a.vel) < .01     # ruka na desce ji zastaví
+    QTest.mouseRelease(p, Qt.MouseButton.LeftButton, pos=m)
+    A.pitch.set(4)
+    assert abs(c.mix.a.pitch - 1.04) < 1e-6
+    A.pitch.set(-99)
+    assert abs(c.mix.a.pitch - .92) < 1e-6
+    A.lb.click()
+    A.hot[0].click()
+    A.fx["echo"].click()
+    c.toggle_rec()
+    wait(lambda: c.mix.rec.frames > 20000)
+    c.toggle_rec()
+    c.step()
+    assert not W.grab().isNull()
+    c.load(0, W.pl.items[1])
+    assert c.mix.a.track.path == a                                     # hrající deck se nepřepíše
+    W.go("list")
+    W.pl.play(W.pl.items[0])
+    wait(lambda: W.pl.state == "playing" and W.pl.engine.dj is None)
+    assert not c.mix.busy() and W.deck.isVisible()
+    W.pl.stop()
+
+
+def test_narrow_window():
+    from PyQt6.QtWidgets import QFileDialog, QWidget
+    old = W.size()
+    for k in W.pages:
+        W.go(k)
+        app.processEvents()
+        W.resize(10, 10)
+        QTest.qWait(30)
+        ws = [w for w in ([W.deck.mute, W.deck.vol, W.deck.bal] if k != "mix" else []) + W.pages[k].findChildren(QWidget) if w.isVisible()]
+        for w in ws:        # nic nesmí být užší, než potřebuje, ani přesahovat přes okraj svého rodiče
+            q = w.parentWidget()
+            if type(w).__name__ in ("ClickSlider", "QToolButton", "QPushButton", "QComboBox", "Fader", "Knob"):
+                assert w.width() >= w.minimumSizeHint().width() - 1 or w.minimumWidth() == w.width(), (k, w, w.size())
+                assert w.geometry().right() <= q.width() + 1, (k, w, w.geometry(), q.size())
+    assert not W.deck.vol.geometry().intersects(W.deck.bal.geometry())
+    W.resize(old)
+    W.go("list")
+    d = QFileDialog()                       # systémový výběr souborů nesmí dostat styl aplikace
+    d.ensurePolished()
+    assert not app.styleSheet() and "#0d1014" not in d.palette().window().color().name()
 
 
 def test_skins_and_classic():

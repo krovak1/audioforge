@@ -163,4 +163,92 @@ def test_webdav():
     assert not store.get_secret("dav-" + acc["id"])
 
 
+def test_onedrive():
+    from audioforge_app import onedrive
+    import hashlib
+    import json
+    root = os.path.join(TMP, "dav")
+    st = {"n": 0, "expired": False, "auth": []}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def out(self, d, code=200):
+            b = json.dumps(d).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_POST(self):
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
+            if q["grant_type"] == "authorization_code":
+                h = base64.urlsafe_b64encode(hashlib.sha256(q["code_verifier"].encode()).digest()).rstrip(b"=").decode()
+                if h != st["challenge"] or q["code"] != "K0D":
+                    return self.out({"error": "invalid_grant"}, 400)
+            elif q["refresh_token"] != f"rt{st['n']}":
+                return self.out({"error": "invalid_grant"}, 400)
+            st["n"] += 1
+            return self.out({"access_token": f"at{st['n']}", "refresh_token": f"rt{st['n']}", "expires_in": 3600})
+
+        def do_GET(self):
+            u = urllib.parse.urlsplit(self.path)
+            p = urllib.parse.unquote(u.path)
+            if p.startswith("/dl/"):
+                st["auth"].append(self.headers.get("Authorization"))
+                if st["expired"]:
+                    st["expired"] = False
+                    return self.out({}, 403)
+                with open(os.path.join(root, p[4:]), "rb") as f:
+                    d = f.read()
+                a, _s, b = (self.headers.get("Range") or "bytes=0-").split("=")[1].partition("-")
+                a, b = int(a), min(int(b) if b else len(d) - 1, len(d) - 1)
+                self.send_response(206 if self.headers.get("Range") else 200)
+                self.send_header("Content-Range", f"bytes {a}-{b}/{len(d)}")
+                self.send_header("Content-Length", str(b - a + 1))
+                self.end_headers()
+                self.wfile.write(d[a:b + 1])
+                return None
+            if self.headers.get("Authorization") != f"Bearer at{st['n']}":
+                return self.out({}, 401)
+            if p == "/me/drive":
+                return self.out({"owner": {"user": {"displayName": "Marek"}}})
+            rel = p[len("/me/drive/root"):].strip(":/")
+            if rel.endswith("children"):
+                rel = rel[:-len("children")].strip(":/")
+                names = sorted(os.listdir(os.path.join(root, rel)))
+                v = [{"name": n, "size": 5, **({"folder": {}} if os.path.isdir(os.path.join(root, rel, n)) else {"file": {}})} for n in names]
+                return self.out({"value": v})
+            return self.out({"@microsoft.graph.downloadUrl": f"http://127.0.0.1:{self.server.server_port}/dl/{urllib.parse.quote(rel)}"})
+    port = serve(H)
+    onedrive.AUTHORITY = onedrive.GRAPH = f"http://127.0.0.1:{port}"
+
+    def browser(url):
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
+        assert q["scope"] == "Files.Read offline_access" and "Write" not in url
+        st["challenge"] = q["code_challenge"]
+        back = f"{q['redirect_uri']}/?" + urllib.parse.urlencode({"code": "K0D", "state": q["state"]})
+        threading.Thread(target=lambda: urllib.request.urlopen(back).read()).start()
+    acc = onedrive.connect(browser, timeout=10)
+    assert acc["user"] == "Marek" and webdav.account(acc["id"])
+    ts = webdav.walk(acc, "/")
+    assert [t.title for t in ts] == ["pí #1"], ts
+    t, _c = webdav.read_tags(ts[0].path)
+    assert (t.title, round(t.duration)) == ("Pí", 60)
+    onedrive._access.clear()                    # nový start aplikace: přihlásí se sama uloženým tokenem
+    st["expired"] = True                        # a adresa souboru mezitím vypršela
+    n = len(streams.popen(streams.decode_args(webdav.local_url(ts[0].path), 44100, 50), stdout=-1).communicate()[0]) / 8 / 44100
+    assert abs(n - 10) < .2 and not any(st["auth"]), n
+    st["n"] += 5                                # uživatel přístup zrušil
+    onedrive._access.clear()
+    try:
+        webdav.listdir(acc, "/")
+        raise SystemExit("mělo chtít nové přihlášení")
+    except webdav.DavError as e:
+        assert str(e) == "auth"
+    webdav.remove_account(acc["id"])
+    assert not store.get_secret("od-" + acc["id"])
+
+
 run(globals())

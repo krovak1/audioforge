@@ -157,7 +157,7 @@ class JumpDialog(QDialog):
 
 
 class CloudDialog(QDialog):
-    def __init__(self, parent):
+    def __init__(self, parent, kind=0):
         super().__init__(parent)
         self.setWindowTitle(_("Připojit cloud"))
         self.setMinimumWidth(520)
@@ -185,6 +185,7 @@ class CloudDialog(QDialog):
         self.ok = button(_("Připojit"), "link", self.save, "Primary")
         v.addLayout(Flow(None, button(_("Zrušit"), None, self.reject), self.ok, stretch=False))
         self.kind.currentIndexChanged.connect(self.preset)
+        self.kind.setCurrentIndex(kind)
         self.preset()
 
     def preset(self):

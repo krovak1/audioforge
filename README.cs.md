@@ -4,7 +4,9 @@
 
 Přehrávač hudby a internetových rádií pro Linux a Windows 10/11. Modernizovaný Winamp ve vzhledu Strážce a Čističe. Čeština a angličtina podle systému.
 
-**Beta 0.1** – hlaste prosím chyby v [Issues](https://github.com/krovak1/audioforge/issues).
+**Beta 0.2** – hlaste prosím chyby v [Issues](https://github.com/krovak1/audioforge/issues).
+
+![DJ pult](docs/dj-pult.png)
 
 ## Co umí
 
@@ -14,10 +16,11 @@ Přehrávač hudby a internetových rádií pro Linux a Windows 10/11. Modernizo
 - **Rádia celého světa:** filtry podle země, žánru, jazyka, formátu a kvality, řazení, oblíbené, vlastní stanice.
 - **Nahrávání rádia do MP3:** rozdělí skladby, vyplní ID3 a běží i při poslechu něčeho jiného.
 - **Auto DJ:** pozná tempo, doby a tóninu, srovná rytmus, prohodí basy a skladby smíchá. Umí i seřadit playlist.
+- **DJ pult:** dva virtuální gramofony se scratchem, sync, smyčky, cue body, efekty, poslech do sluchátek a záznam setu.
 - **Ekvalizér:** 10 pásem, předvolby i vlastní, ochrana proti přebuzení.
 - **Vizualizace:** sloupce s padajícími špičkami, osciloskop, zrcadlo, kruh, vodopád, tunel, celá obrazovka.
 - **Skiny:** šest vestavěných, vlastní barvy a **původní skiny Winampu `.wsz`** v klasickém okně.
-- **SoundCloud**, **Last.fm** (scrobbling, srdíčka), **pCloud / Nextcloud přes WebDAV**.
+- **SoundCloud**, **Last.fm** (scrobbling, srdíčka), **OneDrive, pCloud a Nextcloud**.
 - Nabídka AudioForge v Dolphinu a Průzkumníku, multimediální klávesy, ovládání z panelu KDE.
 
 ## Instalace
@@ -42,6 +45,14 @@ Poslech může zapisovat i jiný program, protože AudioForge hlásí skladbu sy
 ## SoundCloud
 
 Používá modul [yt-dlp](https://github.com/yt-dlp/yt-dlp). Když SoundCloud něco změní, stačí na stránce SoundCloud kliknout na **Aktualizovat modul**. Skladby zamčené v SoundCloud Go+ hrají jen jako ukázka.
+
+## Klávesy DJ pultu
+
+| | Deck A | Deck B |
+|---|---|---|
+| Cue / přehrát / sync | Q / W / E | I / O / P |
+| Cue body 1–4 | 1 2 3 4 | 7 8 9 0 |
+| Crossfader | `,` doleva | `.` doprava |
 
 ## Sestavení
 

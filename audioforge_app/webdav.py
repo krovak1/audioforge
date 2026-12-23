@@ -1,4 +1,4 @@
-"""WebDAV (pCloud, Nextcloud, NAS): procházení složek a místní most pro přehrávání.
+"""Cloudy (WebDAV pro pCloud, Nextcloud, NAS a OneDrive): procházení složek a místní most pro přehrávání.
 
 Přehrávač čte vzdálené soubory přes http://127.0.0.1:PORT/TOKEN/…, takže se heslo nikdy
 neobjeví v příkazové řádce ffmpegu a funguje přetáčení (Range). Bez Qt.
@@ -45,6 +45,8 @@ def account(cid):
 
 
 def _req(acc, path, method="GET", headers=None, data=None, password=None, timeout=20):
+    if acc.get("type") == "onedrive":
+        return _onedrive(acc, path, method, headers, timeout)
     base = acc["url"].rstrip("/")
     r = urllib.request.Request(base + urllib.parse.quote(path, safe="/"), data=data, method=method,
                                headers={"User-Agent": UA, **(headers or {})})
@@ -52,6 +54,21 @@ def _req(acc, path, method="GET", headers=None, data=None, password=None, timeou
     r.add_unredirected_header("Authorization",
                               "Basic " + base64.b64encode(f"{acc['user']}:{pw}".encode()).decode())
     return _open(r, timeout=timeout)
+
+
+def _onedrive(acc, path, method, headers, timeout):
+    from . import onedrive
+    for fresh in (False, True):
+        try:
+            u = onedrive.link(acc, path, fresh)
+            return urllib.request.urlopen(urllib.request.Request(u, method=method, headers={"User-Agent": UA, **(headers or {})}),
+                                          timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if fresh or e.code not in (401, 403, 404, 410):     # vypršelá adresa: vyžádat novou
+                raise
+        except onedrive.OneDriveError as e:
+            raise DavError(str(e)) from e
+    return None
 
 
 _pw = {}
@@ -65,6 +82,12 @@ def _password(cid):
 
 def listdir(acc, path="/", password=None):
     """[(jméno, cesta, složka?, velikost)] – složky první."""
+    if acc.get("type") == "onedrive":
+        from . import onedrive
+        try:
+            return onedrive.listdir(acc, path)
+        except onedrive.OneDriveError as e:
+            raise DavError(str(e)) from e
     body = (b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/>'
             b'<d:getcontentlength/></d:prop></d:propfind>')
     path = "/" + path.strip("/") + ("/" if path.strip("/") else "")
@@ -224,7 +247,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.send_error(e.code)
         except (BrokenPipeError, ConnectionError):
             pass            # ffmpeg zavřel spojení (přetočení, další skladba)
-        except OSError:
+        except (OSError, DavError):
             try:
                 self.send_error(502)
             except OSError:
@@ -253,6 +276,8 @@ def add_account(name, url, user, password):
 
 
 def remove_account(cid):
+    from . import onedrive
+    onedrive.forget(cid)
     store.del_secret("dav-" + cid)
     _pw.pop(cid, None)
     store.put("clouds", [c for c in store.get("clouds") if c["id"] != cid])

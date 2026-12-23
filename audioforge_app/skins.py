@@ -471,6 +471,7 @@ class SkinSet:
     """Sada obrázků pro klasické okno: skin + doplnění chybějících částí."""
     def __init__(self, sid):
         base = None
+        self.vector = not sid.lower().endswith((".wsz", ".zip"))    # vlastní skiny se kreslí ostře, bez obrázků
         self.region, self.vis, self.pl = None, None, {}
         imgs = {}
         if sid.lower().endswith((".wsz", ".zip")):

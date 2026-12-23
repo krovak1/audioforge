@@ -12,7 +12,7 @@ import numpy as np
 from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 from PyQt6.QtMultimedia import QAudio, QAudioDevice, QAudioFormat, QAudioSink, QMediaDevices
 
-from .dsp import Equalizer, Limiter
+from .dsp import Equalizer, Limiter, channel
 from .streams import IcyStream, decode_args, popen
 
 BLOCK = 1024
@@ -210,21 +210,23 @@ class Deck:
 
 class Plan:
     """Jak přejít na další skladbu. Časy jsou v sekundách ve skladbě."""
-    def __init__(self, mode="gapless", out_at=None, length=0.0, beat=0.0, bpm_out=0.0, bpm_in=0.0):
+    def __init__(self, mode="gapless", out_at=None, length=0.0, beat=0.0, bpm_out=0.0, bpm_in=0.0, style="bass"):
         self.mode, self.out_at, self.length = mode, out_at, length    # mode: gapless | fade | beat | echo
         self.beat, self.bpm_out, self.bpm_in = beat, bpm_out, bpm_in
+        self.style = style                                              # beat: bass | smooth | filter | cut
 
 
 class Transition:
     def __init__(self, out, inc, plan, rate):
         self.out, self.inc, self.plan, self.t, self.rate = out, inc, plan, 0, rate
         self.n = max(BLOCK, int(plan.length * rate))
-        self.swapped = plan.mode != "beat"
+        self.swapped, self.step = plan.mode != "beat", -1
         self.echo = None
         if plan.mode == "beat":
             inc.speed = plan.bpm_out * out.speed / plan.bpm_in
-            inc.eq.set(True, 0, BASS_CUT)
-            inc.eq.H, inc.eq.new = inc.eq.new[1], None      # od prvního vzorku bez basů
+            if plan.style in ("bass", "filter"):
+                inc.eq.set(True, 0, BASS_CUT)
+                inc.eq.H, inc.eq.new = inc.eq.new[1], None      # od prvního vzorku bez basů
 
     @property
     def progress(self):
@@ -236,11 +238,24 @@ class Transition:
         if self.plan.mode == "beat":
             if not self.swapped and self.progress >= 0.5:
                 self.swapped = True             # prohození basů v půlce přechodu
-                self.inc.eq.set(False, 0, [])
-                self.out.eq.set(True, 0, BASS_CUT)
+                if self.plan.style in ("bass", "filter"):
+                    self.inc.eq.set(False, 0, [])
+                if self.plan.style == "bass":
+                    self.out.eq.set(True, 0, BASS_CUT)
+            if self.plan.style == "filter":     # odcházející skladba postupně „odletí“ do výšek
+                k = int(self.progress * 40)
+                if k != self.step:
+                    self.step = k
+                    self.out.eq.curve(channel(0, 0, 0, max(0.0, k / 40 * .95 - .05), self.rate))
             a, b = self.out.eq.process(a), self.inc.eq.process(b)
-            ga = np.where(p < .5, 1, np.cos((p - .5) * np.pi))
-            gb = np.where(p > .5, 1, np.sin(p * np.pi))
+            if self.plan.style == "smooth":
+                ga, gb = np.cos(p * np.pi / 2), np.sin(p * np.pi / 2)
+            elif self.plan.style == "cut":      # střih přesně na první dobu v půlce
+                gb = np.clip((p - .5) * self.n / 256, 0, 1)
+                ga = 1 - gb
+            else:
+                ga = np.where(p < .5, 1, np.cos((p - .5) * np.pi))
+                gb = np.where(p > .5, 1, np.sin(p * np.pi))
             y = a * ga * .92 + b * gb * .92
         elif self.plan.mode == "echo":
             y = a + b
@@ -293,6 +308,7 @@ class Engine(QObject):
     title = pyqtSignal(object, str)     # název skladby z rádia
     info = pyqtSignal(object, dict)
     mixing = pyqtSignal(bool)
+    djChanged = pyqtSignal(bool)        # hraje DJ pult místo běžného přehrávače
 
     def __init__(self, volume=0.8, device=""):
         super().__init__()
@@ -307,7 +323,8 @@ class Engine(QObject):
         self.ramp = None
         self.latency = 0
         self.eq_cfg = (False, 0.0, [0.0] * 10)
-        self.pcm_tap = None
+        self.dj = self.phones = self.phones_io = None
+        self.phones_id = ""
         self.th = QThread()
         self.moveToThread(self.th)
         self.th.started.connect(self._init)
@@ -337,6 +354,14 @@ class Engine(QObject):
         self.eq_cfg = (on, preamp, list(bands))
         self.cmd.put(("eq",))
 
+    def set_dj(self, mixer):
+        """Mixpult převezme zvukový výstup; None ho vrátí běžnému přehrávači."""
+        self.cmd.put(("dj", mixer))
+
+    def set_phones(self, dev):
+        self.phones_id = dev
+        self.cmd.put(("phones",))
+
     def set_device(self, dev):
         self.device_id = dev
         self.cmd.put(("device",))
@@ -361,7 +386,7 @@ class Engine(QObject):
 
     def visual(self, n):
         """Posledních n vzorků, které jsou právě slyšet."""
-        if not self.playing or self.paused:
+        if (not self.playing or self.paused) and not self.dj:
             return None
         e = self.vis_w - self.latency
         idx = np.arange(e - n, e) % len(self.vis)
@@ -385,7 +410,7 @@ class Engine(QObject):
             if self.device_id and bytes(d.id()).decode("utf-8", "replace") == self.device_id:
                 dev = d
         dev = dev or QMediaDevices.defaultAudioOutput()
-        size = int(self.rate * 0.18) * 8
+        size = int(self.rate * (.055 if self.dj else .18)) * 8      # u gramofonů rozhoduje rychlá odezva
         self.sink, self.io, self.fmt16 = None, None, False
         if isinstance(dev, QAudioDevice) and not dev.isNull():
             f = QAudioFormat()
@@ -397,6 +422,7 @@ class Engine(QObject):
                 self.fmt16, size = True, size // 2
             s = QAudioSink(dev, f)
             s.setBufferSize(size)
+            self.bufsize = size
             io = s.start()
             if io is not None and s.error() in (QAudio.Error.NoError, QAudio.Error.UnderrunError):
                 self.sink, self.io = s, io
@@ -404,8 +430,40 @@ class Engine(QObject):
             self.sink = self.io = _NullSink(self.rate, size)
             self.fmt16 = False
         self.sink.setVolume(self._gain())
-        if not self.playing or self.paused:
+        if (not self.playing or self.paused) and not self.dj:
             self.sink.suspend()
+
+    def _open_phones(self):
+        if self.phones is not None:
+            self.phones.stop()
+        self.phones = self.phones_io = None
+        if not (self.dj and self.phones_id):
+            return
+        for d in QMediaDevices.audioOutputs():
+            if bytes(d.id()).decode("utf-8", "replace") == self.phones_id:
+                f = QAudioFormat()
+                f.setSampleRate(self.rate)
+                f.setChannelCount(2)
+                f.setSampleFormat(QAudioFormat.SampleFormat.Int16)
+                s = QAudioSink(d, f)
+                s.setBufferSize(int(self.rate * .08) * 4)
+                io = s.start()
+                if io is not None:
+                    self.phones, self.phones_io = s, io
+
+    def _dj_mode(self, mixer):
+        if mixer is self.dj:
+            return
+        self.dj = mixer
+        if mixer:
+            self._drop(self.deck, self.next, *((self.tr.out, self.tr.inc) if self.tr else ()))
+            self.deck = self.next = self.tr = self.plan = self.ramp = None
+            self.playing = self.paused = False
+            self.state.emit("stopped")
+        self._open_sink()
+        self._open_phones()
+        self.timer.setInterval(5 if mixer else 12)
+        self.djChanged.emit(mixer is not None)
 
     def _gain(self):
         return float(self.volume) ** 2        # sluch vnímá hlasitost zhruba logaritmicky
@@ -416,6 +474,7 @@ class Engine(QObject):
             self.sink.reset()
         else:
             self.sink.stop()
+            self.sink.setBufferSize(self.bufsize)       # Qt 6.4 ho při každém spuštění samo zmenší, až zvuk zmlkne
             self.io = self.sink.start()
             if self.io is None:
                 self._open_sink()
@@ -431,7 +490,12 @@ class Engine(QObject):
         return Deck(src, self.rate, on_title=lambda s: self.title.emit(t, s), on_info=lambda i: self.info.emit(t, i))
 
     def _do(self, c, *a):
-        if c == "load":
+        if c == "dj":
+            self._dj_mode(a[0])
+        elif c == "phones":
+            self._open_phones()
+        elif c == "load":
+            self._dj_mode(None)
             if self.tr:
                 self._drop(self.tr.out, self.tr.inc)
                 self.tr = None
@@ -463,11 +527,15 @@ class Engine(QObject):
         elif c == "quit":
             self.timer.stop()
             self._drop(self.deck, self.next, *((self.tr.out, self.tr.inc) if self.tr else ()))
+            if self.phones is not None:
+                self.phones.stop()
             if not isinstance(self.sink, _NullSink):
                 self.sink.stop()
             self.th.quit()
 
     def _stop(self):
+        if self.dj:
+            return
         self._drop(self.deck, self.next, *((self.tr.out, self.tr.inc) if self.tr else ()))
         if self.tr:
             self.mixing.emit(False)
@@ -480,13 +548,13 @@ class Engine(QObject):
     def _tick(self):
         while not self.cmd.empty():
             self._do(*self.cmd.get())
-        if not self.playing or self.paused:
+        if (not self.playing or self.paused) and not self.dj:
             return
         size = 4 if self.fmt16 else 8
-        guard = 0
-        while self.playing and self.sink.bytesFree() >= BLOCK * size and guard < 16:
+        guard, block = 0, 512 if self.dj else BLOCK
+        while (self.playing or self.dj) and self.sink.bytesFree() >= block * size and guard < 16:
             guard += 1
-            y = self._render()
+            y = self._render_dj(block) if self.dj else self._render()
             if y is None:
                 break
             y = self.lim.process(self.master.process(y))
@@ -503,6 +571,18 @@ class Engine(QObject):
                 self._open_sink()
                 break
         self.latency = max(0, self.sink.bufferSize() - self.sink.bytesFree()) // size
+
+    def _render_dj(self, n):
+        y, cue = self.dj.render(n)
+        if self.dj.rec:
+            self.dj.rec.feed(y)
+        if self.phones_io is not None:
+            try:
+                if self.phones.bytesFree() >= n * 4:
+                    self.phones_io.write((np.clip(cue, -1, 1) * 32767).astype("<i2").tobytes())
+            except RuntimeError:
+                self.phones = self.phones_io = None
+        return y
 
     def _pad(self, x):
         return x if len(x) == BLOCK else np.concatenate((x, np.zeros((BLOCK - len(x), 2), np.float32)))

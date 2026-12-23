@@ -12,7 +12,7 @@ from .theme import T, tinted
 from .widgets import empty_text, fmt
 
 COLS = {"n": "#", "title": "Název", "artist": "Interpret", "album": "Album", "year": "Rok", "genre": "Žánr",
-        "duration": "Délka"}
+        "duration": "Délka", "bpm": "BPM", "key": "Tónina"}
 MIME = "application/x-audioforge-rows"
 
 
@@ -23,7 +23,7 @@ class TrackModel(QAbstractTableModel):
     def __init__(self, cols, drag=False):
         super().__init__()
         self.cols, self.drag = cols, drag
-        self.rows, self.now = [], None
+        self.rows, self.now, self.info = [], None, {}
 
     def set(self, rows):
         self.beginResetModel()
@@ -54,6 +54,9 @@ class TrackModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole:
             if c == "n":
                 return "" if self.is_now(t) else str(i.row() + 1 if self.drag else t.trackno or "")
+            if c in ("bpm", "key"):
+                v = self.info.get(t.path, {}).get(c)
+                return (f"{v:.1f}" if c == "bpm" else v) if v else ""
             if c == "duration":
                 return _("živě") if t.live else fmt(t.duration) if t.duration else ""
             if c == "title":
@@ -72,7 +75,7 @@ class TrackModel(QAbstractTableModel):
             f.setPixelSize(13)
             f.setBold(True)
             return f
-        if role == Qt.ItemDataRole.TextAlignmentRole and c in ("n", "duration"):
+        if role == Qt.ItemDataRole.TextAlignmentRole and c in ("n", "duration", "bpm"):
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         if role == Qt.ItemDataRole.ToolTipRole and c == "title":
             return t.path
@@ -132,7 +135,7 @@ class TrackTable(QTableView):
         h.setHighlightSections(False)
         h.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         h.setMinimumSectionSize(36)
-        w = {"n": 46, "duration": 70, "year": 58, "genre": 100} | (widths or {})
+        w = {"n": 46, "duration": 70, "year": 58, "genre": 100, "bpm": 62, "key": 62} | (widths or {})
         for i, c in enumerate(cols):
             if c in ("title", "artist", "album"):
                 h.setSectionResizeMode(i, QHeaderView.ResizeMode.Stretch)

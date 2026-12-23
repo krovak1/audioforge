@@ -192,7 +192,7 @@ class Lcd(QWidget):
         self.st = VisState(40)
         self.off, self.hold = 0.0, 0.0
         self.text, self.sub, self.badges = "", "", []
-        self.setMinimumSize(420, 132)
+        self.setMinimumSize(330, 132)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -523,7 +523,7 @@ class EqSlider(QWidget):
     def __init__(self, name, val=0.0):
         super().__init__()
         self.name, self.v = name, val
-        self.setMinimumSize(46, 230)
+        self.setMinimumSize(40, 150)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(name)
@@ -923,7 +923,7 @@ class DeckView(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
-        c = QColor(T["viz"][0] if self.col == 0 else T["viz"][1])
+        c = QColor(("#22b8f0", "#ff8a1f")[self.col])
         p.setPen(QPen(QColor(T["border"]), 1))
         p.setBrush(QColor(T["lcd"]))
         p.drawRoundedRect(r, 13, 13)

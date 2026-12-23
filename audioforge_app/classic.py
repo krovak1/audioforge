@@ -3,12 +3,14 @@ import time
 import unicodedata
 
 import numpy as np
-from PyQt6.QtCore import QEvent, QPoint, QRect, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QRegion, QTransform
+from PyQt6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QRegion, QTransform
 from PyQt6.QtWidgets import QToolTip, QWidget
 
 from . import dsp, store
 from .i18n import tr as _
+from .classic_modern import ModernPainter
+from .upscale import Upscaler
 from .widgets import SPEC, fmt
 
 FONT = {c: (0, i) for i, c in enumerate("abcdefghijklmnopqrstuvwxyz\"@")}
@@ -47,7 +49,8 @@ class ClassicWindow(QWidget):
         self.press, self.drag, self.dragv = None, None, 0.0
         self.scroll, self.sel, self.top = 0.0, None, 0
         self.v, self.peak, self.vel = np.zeros(19), np.zeros(19), np.zeros(19)
-        self.msg, self.msg_t = "", 0
+        self.msg, self.msg_t, self.sharp_list = "", 0, False
+        self.up, self.modern = Upscaler(), ModernPainter(self)
 
     def set_skin(self, skinset):
         self.s = skinset
@@ -299,9 +302,39 @@ class ClassicWindow(QWidget):
     def paintEvent(self, _e):
         if not self.s:
             return
-        p = QPainter(self)
         k = self.scale()
-        p.scale(k, k)
+        if self.s.vector:
+            p = QPainter(self)
+            self.modern.paint(p, k)
+            p.end()
+            return
+        if not store.get("classic_smooth") or k == 1:
+            p = QPainter(self)
+            p.scale(k, k)
+            self._paint(p)
+            p.end()
+            return
+        # skin se složí v původní velikosti a pak se vyhladí; seznam skladeb se píše až nakonec, ostře
+        im = QImage(W, self.h1, QImage.Format.Format_RGB32)
+        p = QPainter(im)
+        self.sharp_list = True
+        self._paint(p)
+        self.sharp_list = False
+        p.end()
+        r = k * self.devicePixelRatioF()
+        p = QPainter(self)
+        for y in range(0, self.h1, 116):
+            h = min(116, self.h1 - y) if y < 232 else self.h1 - y
+            b = self.up.band(y, im.copy(0, y, W, h), round(W * r), round(h * r))
+            p.drawImage(QRectF(0, y * k, W * k, h * k), b)
+            if y >= 232:
+                break
+        if self.pl_y:
+            p.scale(k, k)
+            self._rows_text(p, self.pl_y)
+        p.end()
+
+    def _paint(self, p):
         X, pl, t = self.s.px, self.pl, self.pl.current
         act = self.isActiveWindow()
         p.drawPixmap(0, 0, X["main"], 0, 0, W, 116)
@@ -371,7 +404,6 @@ class ClassicWindow(QWidget):
             self._eq(p, self.eq_y, act)
         if self.pl_y:
             self._list(p, self.pl_y, act)
-        p.end()
 
     def _vis(self, p):
         mode, C = store.get("vis"), self.s.vis
@@ -439,6 +471,15 @@ class ClassicWindow(QWidget):
         p.drawPixmap(125, y + PLH - 38, X, 126, 72, 150, 38)
         r = QRect(12, y + 20, W - 32, body)
         p.fillRect(r, QColor(C["normalbg"]))
+        if not self.sharp_list:
+            self._rows_text(p, y)
+        rows = self._rows()
+        n = max(1, len(self.pl.items) - rows)
+        p.drawPixmap(W - 15, y + 20 + int(min(1, self.top / n) * (body - 18)), X, 61 if self.drag == "plscroll" else 52, 53, 8, 18)
+        self._text(p, 132, y + PLH - 28, f"{len(self.pl.items)} / {fmt(self.pl.total())}", 90)
+
+    def _rows_text(self, p, y):
+        C = self.s.pl
         f = QFont(C.get("font") or "Arial")
         f.setPixelSize(9)
         p.setFont(f)
@@ -455,6 +496,3 @@ class ClassicWindow(QWidget):
             p.drawText(QRect(14, yy, W - 42 - dw, 11), Qt.AlignmentFlag.AlignVCenter,
                        fm.elidedText(f"{self.top + i + 1}. {t.label()}", Qt.TextElideMode.ElideRight, W - 44 - dw))
             p.drawText(QRect(W - 24 - dw, yy, dw + 2, 11), Qt.AlignmentFlag.AlignVCenter, d)
-        n = max(1, len(self.pl.items) - rows)
-        p.drawPixmap(W - 15, y + 20 + int(min(1, self.top / n) * (body - 18)), X, 61 if self.drag == "plscroll" else 52, 53, 8, 18)
-        self._text(p, 132, y + PLH - 28, f"{len(self.pl.items)} / {fmt(self.pl.total())}", 90)

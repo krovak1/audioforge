@@ -29,10 +29,10 @@ class Player(QObject):
         self.next_track, self.token, self.ptoken = None, 0, 0
         self.history, self.errors = [], 0
         self.cover, self.dj, self.dj_info = None, False, {}
-        self.dj_beats = 16
         self.info, self.live = {}, ("", "")
         self.is_loved = False
-        self._auth_dead = False
+        self.dj_from = self.dj_start = 0.0      # odkud v Auto DJ hraje aktuální a začne další skladba
+        self.console = None                     # DJ pult, když zrovna ovládá zvuk
         self.engine = e = Engine(c["volume"] / 100, c["device"])
         e.balance = c["balance"] / 100
         e.state.connect(self._state)
@@ -176,7 +176,13 @@ class Player(QObject):
         else:
             go((t.path, None))
 
+    def _mixing_live(self):
+        """Hraje DJ pult: ovládání ze systému ani klávesy nesmí set přerušit."""
+        return self.console is not None and self.console.busy()
+
     def toggle(self):
+        if self._mixing_live():
+            return
         if self.state == "stopped":
             self.play()
         elif self.current and self.current.live and self.state != "paused":
@@ -216,6 +222,10 @@ class Player(QObject):
         rep, i = store.get("repeat"), self.index()
         if rep == "one" and not manual and i >= 0:
             return self.current
+        if self.dj and store.get("dj")["smart"] and self.current is not None and not manual:
+            n = self._smart_next()
+            if n is not None:
+                return n
         if store.get("shuffle") and len(self.items) > 1:
             played = {id(t) for t in self.history} | {id(self.current)}
             left = [t for t in self.items if id(t) not in played]
@@ -229,12 +239,29 @@ class Player(QObject):
             return self.items[i + 1]
         return self.items[0] if rep == "all" or manual else None
 
+    def _smart_next(self):
+        """Z neodehraných skladeb vybere tu, která tempem a tóninou sedí nejlíp."""
+        cur = self.dj_info.get(self.current.path)
+        done = {id(t) for t in self.history} | {id(self.current)}
+        left = [t for t in self.items if id(t) not in done and self.dj_info.get(t.path, {}).get("bpm")]
+        if not cur or not cur.get("bpm") or not left:
+            return None
+
+        def cost(t):
+            d = self.dj_info[t.path]
+            return abs(autodj.ratio(cur["bpm"], d["bpm"]) - 1) * 12 + autodj.key_distance(cur["key"], d["key"]) * .3
+        return min(left, key=cost)
+
     def next(self):
+        if self._mixing_live():
+            return
         n = self.next_track if self.next_track in self.items else self.pick_next(True)
         if n:
             self.play(n)
 
     def prev(self):
+        if self._mixing_live():
+            return None
         if self.current and not self.current.live and self.position() > 4:
             return self.seek(0)
         while self.history:
@@ -258,6 +285,7 @@ class Player(QObject):
                 self.errors = 0
 
     def _set_current(self, t):
+        self.dj_from, self.dj_start = self.dj_start if t is self.next_track else 0.0, 0.0
         self.current, self.next_track = t, None
         self.ptoken += 1
         self.live, self.info, self.cover, self.is_loved = ("", ""), {}, None, False
@@ -355,9 +383,13 @@ class Player(QObject):
             if not da["dur"] or not db["dur"]:
                 return self._resolve(b, 0.0, tok, lambda s: self.engine.prepare(s, Plan("fade", a.duration - 4, 4)))
             pos = self.position()
-            pl, start = autodj.plan(da, db, self.dj_beats, now=pos + 2.5 if now else None)
+            c = store.get("dj")
+            opt = dict(beats=c["beats"], limit=c["limit"] / 100, style=c["style"])
+            latest = self.dj_from + c["play"] if c["play"] else None
+            pl, start = autodj.plan(da, db, now=pos + 2.5 if now else None, latest=latest, **opt)
             if pl.out_at < pos + 1 and not now:
-                pl, start = autodj.plan(da, db, self.dj_beats, now=pos + 1.5)
+                pl, start = autodj.plan(da, db, now=pos + 1.5, **opt)
+            self.dj_start = start
             self.dj_plan = pl
             self._resolve(b, start, tok, lambda s: self.engine.prepare(s, pl))
             self.analysis.emit(b)
