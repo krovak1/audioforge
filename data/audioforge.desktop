@@ -1,0 +1,32 @@
+[Desktop Entry]
+Type=Application
+Name=AudioForge
+GenericName=Music Player
+GenericName[cs]=Přehrávač hudby
+Comment=Music, internet radio and Auto DJ
+Comment[cs]=Hudba, internetová rádia a Auto DJ
+Exec=audioforge %U
+Icon=audioforge
+Terminal=false
+StartupNotify=true
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/aac;audio/flac;audio/x-flac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/opus;audio/wav;audio/x-wav;audio/vnd.wave;audio/x-ms-wma;audio/x-ape;audio/x-wavpack;audio/x-musepack;audio/x-aiff;audio/x-matroska;audio/x-mpegurl;audio/mpegurl;application/vnd.apple.mpegurl;audio/x-scpls;
+Keywords=music;player;radio;mp3;winamp;equalizer;dj;
+Keywords[cs]=hudba;přehrávač;rádio;mp3;winamp;ekvalizér;dj;
+StartupWMClass=audioforge
+Actions=Toggle;Next;Prev;
+
+[Desktop Action Toggle]
+Name=Play / pause
+Name[cs]=Přehrát / pozastavit
+Exec=audioforge --toggle
+
+[Desktop Action Next]
+Name=Next
+Name[cs]=Další
+Exec=audioforge --next
+
+[Desktop Action Prev]
+Name=Previous
+Name[cs]=Předchozí
+Exec=audioforge --prev

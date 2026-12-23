@@ -1,0 +1,120 @@
+"""Nastavení a informace o aplikaci."""
+import webbrowser
+
+from PyQt6.QtMultimedia import QMediaDevices
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QScrollArea, QVBoxLayout,
+                             QWidget)
+
+from . import store, theme
+from .config import CHANNEL, REPO, VERSION
+from .i18n import tr as _
+from .pages import Page
+from .recorder import out_dir
+from .widgets import Flow, button, card, label
+
+KEYS = [("Z  X  C  V  B", "Předchozí, přehrát, pauza, stop, další (jako ve Winampu)"), ("Mezerník", "Přehrát nebo pozastavit"),
+        ("← →", "Přetočit o 5 sekund"), ("+ −", "Hlasitost"), ("J", "Skočit na skladbu"), ("L", "Otevřít soubory"),
+        ("S / R", "Náhodně / opakovat"), ("M", "Mixnout teď"), ("F11", "Vizualizace na celou obrazovku"), ("Ctrl+W", "Klasické okno")]
+
+
+class SettingsPage(Page):
+    def __init__(self, app):
+        super().__init__(app, _("Nastavení"))
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        body = QWidget()
+        sc.setWidget(body)
+        self.v.addWidget(sc, 1)
+        v = QVBoxLayout(body)
+        v.setContentsMargins(0, 0, 8, 0)
+        v.setSpacing(12)
+
+        def box(title):
+            b = QVBoxLayout()
+            b.setContentsMargins(20, 15, 20, 15)
+            b.setSpacing(10)
+            b.addWidget(label(title, "H2"))
+            v.addWidget(card(b))
+            return b
+
+        def check(b, text, key, fn=None):
+            c = QCheckBox(text)
+            c.setChecked(store.get(key))
+            c.toggled.connect(lambda x: (store.put(key, x), fn and fn()))
+            b.addWidget(c)
+            return c
+        b = box(_("Zvuk"))
+        self.dev = QComboBox()
+        self.dev.setMinimumWidth(320)
+        self.dev.activated.connect(lambda _i: (store.put("device", self.dev.currentData()),
+                                               self.pl.engine.set_device(self.dev.currentData())))
+        self.md = QMediaDevices(self)
+        self.md.audioOutputsChanged.connect(self.devices)
+        f = QFormLayout()
+        f.addRow(_("Výstup"), self.dev)
+        b.addLayout(f)
+        self.devices()
+        b = box(_("Vzhled a chování"))
+        self.lang = QComboBox()
+        for k, n in (("auto", _("Podle systému")), ("cs", "Čeština"), ("en", "English")):
+            self.lang.addItem(n, k)
+        self.lang.setCurrentIndex(max(0, self.lang.findData(store.get("lang"))))
+        self.lang.activated.connect(lambda _i: (store.put("lang", self.lang.currentData()),
+                                                app.toast(_("Jazyk se změní po novém spuštění."))))
+        self.scale = QComboBox()
+        for n in (1, 2, 3, 4):
+            self.scale.addItem(f"{n}×", n)
+        self.scale.setCurrentIndex(max(0, self.scale.findData(store.get("classic_scale"))))
+        self.scale.activated.connect(lambda _i: (store.put("classic_scale", self.scale.currentData()), app.classic.relayout()))
+        f = QFormLayout()
+        f.setVerticalSpacing(8)
+        f.addRow(_("Jazyk"), self.lang)
+        f.addRow(_("Velikost klasického okna"), self.scale)
+        b.addLayout(f)
+        check(b, _("Ikona v oznamovací oblasti"), "tray", app.apply_tray)
+        check(b, _("Zavřením okna jen schovat do oznamovací oblasti"), "close_to_tray")
+        check(b, _("Oznámit novou skladbu, když je okno schované"), "notify")
+        check(b, _("Po spuštění pokračovat tam, kde jsem skončil"), "resume")
+        check(b, _("Stahovat loga rádií"), "radio_logos")
+        b = box(_("Nahrávání rádia"))
+        self.dir = label(out_dir(), "Muted", True)
+        b.addWidget(self.dir)
+        b.addLayout(Flow(button(_("Změnit složku"), "folder", self.pick_dir)))
+        b.addWidget(label(_("Nahrávky si dělejte jen pro vlastní potřebu."), "Muted", True))
+        b = box(_("Klávesové zkratky"))
+        f = QFormLayout()
+        f.setVerticalSpacing(6)
+        f.setHorizontalSpacing(24)
+        for k, t in KEYS:
+            f.addRow(label(_(k), "H3"), label(_(t), "Muted"))
+        b.addLayout(f)
+        a = QHBoxLayout()
+        a.setContentsMargins(20, 16, 20, 16)
+        a.setSpacing(16)
+        lg = label("")
+        lg.setPixmap(theme.app_pixmap(64))
+        a.addWidget(lg)
+        t = QVBoxLayout()
+        t.addWidget(label(f"AudioForge {VERSION} {CHANNEL}".strip(), "H2"))
+        t.addWidget(label(_("Přehrávač hudby a rádií pro Linux a Windows. Marek Chromý, GPL-3.0."), "Muted", True))
+        t.addWidget(label(_("Stanice: radio-browser.info · Zvuk: ffmpeg · SoundCloud: yt-dlp"), "Muted", True))
+        a.addLayout(t, 1)
+        a.addWidget(button("GitHub", "external", lambda: webbrowser.open(f"https://github.com/{REPO}")))
+        v.addWidget(card(a))
+        v.addStretch()
+
+    def devices(self):
+        self.dev.clear()
+        self.dev.addItem(_("Výchozí zařízení systému"), "")
+        for d in QMediaDevices.audioOutputs():
+            self.dev.addItem(d.description(), bytes(d.id()).decode("utf-8", "replace"))
+        self.dev.setCurrentIndex(max(0, self.dev.findData(store.get("device"))))
+        if store.get("device") and self.dev.currentIndex() == 0:
+            self.pl.engine.set_device(store.get("device"))      # vybrané zařízení zmizelo, engine přejde na výchozí
+
+    def pick_dir(self):
+        from PyQt6.QtWidgets import QFileDialog as F
+        d = F.getExistingDirectory(self, _("Složka s nahrávkami"), out_dir())
+        if d:
+            store.put("record_dir", d)
+            self.dir.setText(d)

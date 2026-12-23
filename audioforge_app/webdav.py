@@ -1,0 +1,258 @@
+"""WebDAV (pCloud, Nextcloud, NAS): procházení složek a místní most pro přehrávání.
+
+Přehrávač čte vzdálené soubory přes http://127.0.0.1:PORT/TOKEN/…, takže se heslo nikdy
+neobjeví v příkazové řádce ffmpegu a funguje přetáčení (Range). Bez Qt.
+"""
+import base64
+import http.server
+import io
+import posixpath
+import secrets
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+from . import store
+from .config import UA
+from .tags import Track, embedded_cover, is_audio, read
+
+PRESETS = [("pCloud (Evropa)", "https://ewebdav.pcloud.com/"), ("pCloud (USA)", "https://webdav.pcloud.com/"),
+           ("Nextcloud / ownCloud", "https://server/remote.php/dav/files/uzivatel/"), ("Jiný WebDAV", "https://")]
+
+
+class DavError(Exception):
+    pass
+
+
+class _SameHost(urllib.request.HTTPRedirectHandler):
+    """Heslo se při přesměrování pošle dál jen na stejný server, nikdy jinam."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        n = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if n is not None:
+            a, b = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+            if (a.scheme, a.netloc) == (b.scheme, b.netloc):
+                n.add_unredirected_header("Authorization", req.unredirected_hdrs.get("Authorization", ""))
+        return n
+
+
+_open = urllib.request.build_opener(_SameHost).open
+
+
+def account(cid):
+    return next((c for c in store.get("clouds") if c["id"] == cid), None)
+
+
+def _req(acc, path, method="GET", headers=None, data=None, password=None, timeout=20):
+    base = acc["url"].rstrip("/")
+    r = urllib.request.Request(base + urllib.parse.quote(path, safe="/"), data=data, method=method,
+                               headers={"User-Agent": UA, **(headers or {})})
+    pw = password if password is not None else _password(acc["id"])
+    r.add_unredirected_header("Authorization",
+                              "Basic " + base64.b64encode(f"{acc['user']}:{pw}".encode()).decode())
+    return _open(r, timeout=timeout)
+
+
+_pw = {}
+
+
+def _password(cid):
+    if cid not in _pw:
+        _pw[cid] = store.get_secret("dav-" + cid)
+    return _pw[cid]
+
+
+def listdir(acc, path="/", password=None):
+    """[(jméno, cesta, složka?, velikost)] – složky první."""
+    body = (b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/>'
+            b'<d:getcontentlength/></d:prop></d:propfind>')
+    path = "/" + path.strip("/") + ("/" if path.strip("/") else "")
+    try:
+        with _req(acc, path, "PROPFIND", {"Depth": "1", "Content-Type": "application/xml"}, body, password) as r:
+            root = ET.fromstring(r.read(30_000_000))
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise DavError("auth") from e
+        raise DavError(f"HTTP {e.code}") from e
+    except (OSError, ET.ParseError) as e:
+        raise DavError(str(getattr(e, "reason", e))) from e
+    prefix = urllib.parse.unquote(urllib.parse.urlsplit(acc["url"]).path).rstrip("/")
+    out = []
+    for resp in root.iter("{DAV:}response"):
+        href = resp.findtext("{DAV:}href") or ""
+        p = urllib.parse.unquote(urllib.parse.urlsplit(href).path)
+        if prefix and p.startswith(prefix):
+            p = p[len(prefix):]
+        p = "/" + p.strip("/")
+        if p == ("/" + path.strip("/")):
+            continue
+        isdir = resp.find(".//{DAV:}resourcetype/{DAV:}collection") is not None
+        size = resp.findtext(".//{DAV:}getcontentlength") or "0"
+        out.append((posixpath.basename(p), p, isdir, int(size) if size.isdigit() else 0))
+    return sorted(out, key=lambda x: (not x[2], x[0].lower()))
+
+
+def make_track(acc, path):
+    from .tags import guess
+    a, t, n = guess(path)
+    return Track(path=f"dav://{acc['id']}{path}", title=t, artist=a, trackno=n, kind="dav")
+
+
+def walk(acc, path, limit=5000):
+    out, todo = [], [path]
+    while todo and len(out) < limit:
+        sub = []
+        for name, p, isdir, _s in listdir(acc, todo.pop(0)):
+            if isdir and not name.startswith("."):
+                sub.append(p)
+            elif not isdir and is_audio(name):
+                out.append(make_track(acc, p))
+        todo = sub + todo
+    return out[:limit]
+
+
+def split(path):
+    cid, _s, p = path[len("dav://"):].partition("/")
+    return cid, "/" + p
+
+
+class RangeFile(io.RawIOBase):
+    """Vzdálený soubor pro mutagen: čte po blocích jen to, co je potřeba."""
+    BLOCK = 128 * 1024
+
+    def __init__(self, path):
+        cid, self.p = split(path)
+        self.acc = account(cid)
+        if self.acc is None:
+            raise DavError("Účet už neexistuje")
+        self.name, self.pos, self.cache = self.p, 0, {}
+        with _req(self.acc, self.p, headers={"Range": "bytes=0-%d" % (self.BLOCK - 1)}) as r:
+            self.cache[0] = r.read(self.BLOCK)
+            cr = r.headers.get("Content-Range", "")
+            self.size = int(cr.rsplit("/", 1)[1]) if "/" in cr and cr.rsplit("/", 1)[1].isdigit() \
+                else int(r.headers.get("Content-Length") or len(self.cache[0]))
+            self.ranges = r.status == 206
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, off, whence=0):
+        self.pos = max(0, off + (0, self.pos, self.size)[whence])
+        return self.pos
+
+    def _block(self, i):
+        if i not in self.cache:
+            if not self.ranges or len(self.cache) > 80:     # ochrana před stažením celého souboru
+                raise OSError("Vzdálený soubor nelze číst po částech")
+            a = i * self.BLOCK
+            with _req(self.acc, self.p, headers={"Range": f"bytes={a}-{a + self.BLOCK - 1}"}) as r:
+                self.cache[i] = r.read(self.BLOCK)
+        return self.cache[i]
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = self.size - self.pos
+        n = max(0, min(n, self.size - self.pos))
+        out = b""
+        while n > 0:
+            i, o = divmod(self.pos, self.BLOCK)
+            b = self._block(i)[o:o + n]
+            if not b:
+                break
+            out += b
+            self.pos += len(b)
+            n -= len(b)
+        return out
+
+
+def read_tags(path):
+    """(Track, obal) vzdáleného souboru."""
+    f = RangeFile(path)
+    t = read(split(path)[1], f)
+    t.path, t.kind = path, "dav"
+    f.seek(0)
+    return t, embedded_cover(path, f)
+
+
+# --- místní most ---
+
+_srv = None
+_token = secrets.token_urlsafe(18)
+_slock = threading.Lock()
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+
+    def log_message(self, *a):
+        pass
+
+    def do_HEAD(self):
+        self.go("HEAD")
+
+    def do_GET(self):
+        self.go("GET")
+
+    def go(self, method):
+        parts = self.path.split("/", 3)
+        if len(parts) < 4 or not secrets.compare_digest(parts[1], _token):
+            return self.send_error(403)
+        acc = account(parts[2])
+        if acc is None:
+            return self.send_error(404)
+        h = {"Range": self.headers["Range"]} if self.headers.get("Range") else {}
+        try:
+            with _req(acc, "/" + urllib.parse.unquote(parts[3]), method, h, timeout=30) as r:
+                self.send_response(r.status)
+                for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                    if r.headers.get(k):
+                        self.send_header(k, r.headers[k])
+                self.end_headers()
+                while method == "GET":
+                    b = r.read(65536)
+                    if not b:
+                        break
+                    self.wfile.write(b)
+        except urllib.error.HTTPError as e:
+            self.send_error(e.code)
+        except (BrokenPipeError, ConnectionError):
+            pass            # ffmpeg zavřel spojení (přetočení, další skladba)
+        except OSError:
+            try:
+                self.send_error(502)
+            except OSError:
+                pass
+
+
+def local_url(path):
+    global _srv
+    with _slock:
+        if _srv is None:
+            _srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+            _srv.daemon_threads = True
+            threading.Thread(target=_srv.serve_forever, daemon=True).start()
+    cid, p = split(path)
+    return f"http://127.0.0.1:{_srv.server_port}/{_token}/{cid}/{urllib.parse.quote(p.lstrip('/'))}"
+
+
+def add_account(name, url, user, password):
+    acc = {"id": secrets.token_hex(4), "name": name, "url": url.rstrip("/") + "/", "user": user}
+    listdir(acc, "/", password)         # vyhodí DavError, když přihlášení nesedí
+    store.set_secret("dav-" + acc["id"], password)
+    _pw[acc["id"]] = password
+    store.get("clouds").append(acc)
+    store.save()
+    return acc
+
+
+def remove_account(cid):
+    store.del_secret("dav-" + cid)
+    _pw.pop(cid, None)
+    store.put("clouds", [c for c in store.get("clouds") if c["id"] != cid])

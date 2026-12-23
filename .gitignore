@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+dist/
+build/
+*.egg-info/
+.venv/
+*.pkg.tar.*
+*.rpm
+*.deb
+.idea/
+.vscode/
+*.exe

@@ -1,0 +1,13 @@
+Package: audioforge
+Version: @VERSION@
+Section: sound
+Priority: optional
+Architecture: all
+Maintainer: Marek Chromý <marekchromy@seznam.cz>
+Depends: python3 (>= 3.10), python3-pyqt6, python3-pyqt6.qtsvg, python3-pyqt6.qtmultimedia, python3-numpy, python3-mutagen, ffmpeg
+Recommends: yt-dlp, python3-keyring
+Homepage: https://github.com/krovak1/audioforge
+Description: AudioForge – přehrávač hudby a internetových rádií
+ Modernizovaný Winamp: skiny .wsz, desetipásmový ekvalizér, vizualizace,
+ knihovna podle značek ID3, rádia z celého světa s nahráváním do MP3,
+ Auto DJ, SoundCloud, Last.fm a hudba z pCloudu přes WebDAV.

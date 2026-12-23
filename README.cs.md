@@ -1,0 +1,46 @@
+# AudioForge
+
+![AudioForge](docs/audioforge.png)
+
+Přehrávač hudby a internetových rádií pro Linux a Windows 10/11. Modernizovaný Winamp ve vzhledu Strážce a Čističe. Čeština a angličtina podle systému.
+
+**Beta 0.1** – hlaste prosím chyby v [Issues](https://github.com/krovak1/audioforge/issues).
+
+## Co umí
+
+- **Přehrávání:** MP3, FLAC, OGG, Opus, M4A, WAV, WMA, APE a další; navázání bez mezery, prolínání, ReplayGain.
+- **Playlisty:** kolik chcete, M3U/M3U8/PLS, přetahování, řazení, hledání, duplicity.
+- **Knihovna podle ID3:** interpreti, alba, žánry, hledání bez háčků; editor značek včetně obalu a hromadných úprav.
+- **Rádia celého světa:** filtry podle země, žánru, jazyka, formátu a kvality, řazení, oblíbené, vlastní stanice.
+- **Nahrávání rádia do MP3:** rozdělí skladby, vyplní ID3 a běží i při poslechu něčeho jiného.
+- **Auto DJ:** pozná tempo, doby a tóninu, srovná rytmus, prohodí basy a skladby smíchá. Umí i seřadit playlist.
+- **Ekvalizér:** 10 pásem, předvolby i vlastní, ochrana proti přebuzení.
+- **Vizualizace:** sloupce s padajícími špičkami, osciloskop, zrcadlo, kruh, vodopád, tunel, celá obrazovka.
+- **Skiny:** šest vestavěných, vlastní barvy a **původní skiny Winampu `.wsz`** v klasickém okně.
+- **SoundCloud**, **Last.fm** (scrobbling, srdíčka), **pCloud / Nextcloud přes WebDAV**.
+- Nabídka AudioForge v Dolphinu a Průzkumníku, multimediální klávesy, ovládání z panelu KDE.
+
+## Instalace
+
+Balíčky jsou v [Releases](https://github.com/krovak1/audioforge/releases).
+
+| Systém | Příkaz |
+|---|---|
+| Fedora | `sudo dnf install ./audioforge-*.rpm` |
+| Debian, Ubuntu, Kubuntu | `sudo apt install ./audioforge_*.deb` |
+| Arch, Manjaro | `sudo pacman -U audioforge-*.pkg.tar.zst` |
+| Windows | `AudioForge-*-setup.exe`, nebo portable zip |
+
+## Last.fm
+
+Last.fm vyžaduje klíč aplikace (zdarma na <https://www.last.fm/api/account/create>). Buď ho vyplňte v aplikaci, nebo před sestavením do `audioforge_app/config.py`, a uživatelé se pak jen přihlásí.
+
+## SoundCloud
+
+Používá modul [yt-dlp](https://github.com/yt-dlp/yt-dlp). Když SoundCloud něco změní, stačí na stránce SoundCloud kliknout na **Aktualizovat modul**. Skladby zamčené v SoundCloud Go+ hrají jen jako ukázka.
+
+## Sestavení
+
+`./build.sh` (Linux) nebo `build.bat` (Windows). `./nahraj na git.sh release` nahraje kód a GitHub Actions sestaví všechny balíčky.
+
+Nahrávky z rádií si dělejte jen pro vlastní potřebu. Licence GPL-3.0-or-later.

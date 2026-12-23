@@ -1,0 +1,1069 @@
+"""Stránky: Playlist, Knihovna, Cloud, SoundCloud, Auto DJ, Ekvalizér, Vizualizace, Last.fm, Skiny."""
+import os
+import time
+import webbrowser
+
+from PyQt6.QtCore import QTimer, Qt
+from PyQt6.QtGui import QColor, QPainter, QPixmap
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit,
+                             QListWidget, QListWidgetItem, QMessageBox, QScrollArea, QSplitter, QVBoxLayout, QWidget)
+
+from . import dsp, lastfm, library, playlistio, skins, soundcloud, store, theme, webdav, workers
+from .dialogs import CloudDialog, SkinDialog
+from .i18n import tr as _
+from .recorder import safe_name, unique
+from .tags import Track
+from .tracktable import TrackTable, playlist_dir, sort_key, styled_menu
+from .widgets import (BigVis, DeckView, EqSlider, Flow, RowList, button, card, fmt, label, tool)
+
+
+class Page(QWidget):
+    ICON = "music"
+
+    def __init__(self, app, title, sub=""):
+        super().__init__()
+        self.app, self.pl = app, app.pl
+        self.v = QVBoxLayout(self)
+        self.v.setContentsMargins(24, 12, 24, 16)
+        self.v.setSpacing(11)
+        h = QHBoxLayout()
+        h.setSpacing(12)
+        self.h1 = label(title, "H1")
+        h.addWidget(self.h1)
+        self.sub = label(sub, "Muted")
+        h.addWidget(self.sub, 0, Qt.AlignmentFlag.AlignBottom)
+        h.addStretch()
+        self.head = h
+        self.v.addLayout(h)
+
+    def shown(self):
+        pass
+
+
+def search_box(hint, fn, delay=250):
+    e = QLineEdit()
+    e.setPlaceholderText(hint)
+    e.setClearButtonEnabled(True)
+    e.setMinimumWidth(220)
+    t = QTimer(e)
+    t.setSingleShot(True)
+    t.timeout.connect(fn)
+    e.textChanged.connect(lambda _s: t.start(delay))
+    e.returnPressed.connect(lambda: (t.stop(), fn()))
+    return e
+
+
+def ask(parent, text):
+    return QMessageBox.question(parent, "AudioForge", text) == QMessageBox.StandardButton.Yes
+
+
+class PlaylistPage(Page):
+    def __init__(self, app):
+        super().__init__(app, _("Playlist"))
+        self.saved = QComboBox()
+        self.saved.setMinimumWidth(190)
+        self.saved.activated.connect(self.open_saved)
+        self.head.addWidget(self.saved)
+        self.head.addWidget(button(_("Uložit"), "save", self.save_as, tip=_("Uložit jako playlist")))
+        self.q = search_box(_("Hledat v playlistu"), self.refresh, 120)
+        self.v.addLayout(self._bar())
+        self.table = TrackTable(["n", "title", "artist", "album", "duration"], drag=True)
+        self.table.empty = _("Přetáhněte sem hudbu nebo složky, případně klikněte na Přidat soubory.")
+        self.table.play.connect(self.pl.play)
+        self.table.delete.connect(self.pl.remove)
+        self.table.menu.connect(lambda ts, p: app.track_menu(ts, p, "playlist"))
+        self.table.m.moved.connect(self.move)
+        self.table.m.dropped.connect(lambda ps, at: app.add_paths(ps, at=at))
+        self.table.horizontalHeader().setSectionsClickable(True)
+        self.table.horizontalHeader().sectionClicked.connect(self.head_sort)
+        self.asc = {}
+        self.v.addWidget(self.table, 1)
+        self.pl.listChanged.connect(self.refresh)
+        self.pl.changed.connect(lambda: self.table.m.set_now(self.pl.current))
+        self.load_saved()
+        self.refresh()
+
+    def _bar(self):
+        a = self.app
+        more = button(_("Další"), "menu")
+        more.clicked.connect(lambda: styled_menu(self, [
+            ("link", _("Přidat adresu…"), a.add_url),
+            ("folder", _("Otevřít playlist (M3U, PLS)…"), self.open_file),
+            ("export", _("Exportovat do souboru…"), self.export),
+            None,
+            ("list", _("Seřadit"), [(None, _("Podle názvu"), lambda: self.sort("title")),
+                                    (None, _("Podle interpreta"), lambda: self.sort("artist")),
+                                    (None, _("Podle alba"), lambda: self.sort("album")),
+                                    (None, _("Podle délky"), lambda: self.sort("duration")),
+                                    (None, _("Podle umístění"), lambda: self.sort("path")),
+                                    (None, _("Zamíchat"), self.mix), (None, _("Obrátit pořadí"), self.flip)]),
+            ("disc", _("Srovnat podle tempa a tóniny"), a.dj_sort),
+            ("x", _("Odebrat chybějící soubory"), self.missing),
+            ("x", _("Odebrat duplicity"), self.dups),
+            None,
+            ("trash", _("Smazat uložený playlist"), self.del_saved)]).exec(more.mapToGlobal(more.rect().bottomLeft())))
+        self.stat = label("", "Muted")
+        return Flow(button(_("Přidat soubory"), "plus", a.open_files, "Primary"), button(_("Přidat složku"), "folder", a.open_folder),
+                    button(_("Vyčistit"), "trash", self.clear), more, None, self.stat, self.q, stretch=False)
+
+    def shown(self):
+        self.table.show_track(self.pl.current)
+
+    def refresh(self):
+        w = library.fold(self.q.text()).split()
+        rows = [t for t in self.pl.items if not w or all(x in library.fold(f"{t.label()} {t.album}") for x in w)]
+        self.table.m.now = self.pl.current
+        self.table.set(list(rows))
+        n = len(self.pl.items)
+        self.stat.setText(f"{n} {plural(n)} · {fmt(self.pl.total())}" if n else "")
+
+    def move(self, rows, at):
+        if self.q.text():
+            return
+        items = self.pl.items
+        ch = [items[r] for r in rows if r < len(items)]
+        pick = set(rows)
+        self.pl.reorder([t for i, t in enumerate(items[:at]) if i not in pick] + ch
+                        + [t for i, t in enumerate(items[at:], at) if i not in pick])
+
+    def head_sort(self, i):
+        c = self.table.m.cols[i]
+        if c != "n":
+            self.asc[c] = not self.asc.get(c, False)
+            self.sort(c, not self.asc[c])
+
+    def sort(self, key, rev=False):
+        self.pl.reorder(sorted(self.pl.items, key=sort_key(key), reverse=rev))
+
+    def mix(self):
+        import random
+        self.pl.reorder(random.sample(self.pl.items, len(self.pl.items)))
+
+    def flip(self):
+        self.pl.reorder(self.pl.items[::-1])
+
+    def missing(self):
+        self.pl.remove([t for t in self.pl.items if t.kind == "file" and not os.path.exists(t.path)])
+
+    def dups(self):
+        seen, bad = set(), []
+        for t in self.pl.items:
+            (bad.append(t) if t.path in seen else seen.add(t.path))
+        self.pl.remove(bad)
+        self.app.toast(_("Odebráno duplicit: {n}").format(n=len(bad)))
+
+    def clear(self):
+        if self.pl.items and (len(self.pl.items) < 5 or ask(self, _("Vyprázdnit celý playlist?"))):
+            self.pl.replace([], play=False)
+
+    # uložené playlisty
+    def load_saved(self, pick=None):
+        self.saved.clear()
+        self.saved.addItem(_("Uložené playlisty"))
+        for f in sorted(os.listdir(playlist_dir()), key=str.lower):
+            if f.lower().endswith(".m3u8"):
+                self.saved.addItem(f[:-5], os.path.join(playlist_dir(), f))
+        self.saved.setCurrentIndex(max(0, self.saved.findText(pick or "")))
+
+    def open_saved(self, i):
+        p = self.saved.itemData(i)
+        if p:
+            self.pl.replace(playlistio.load(p), play=False)
+
+    def save_as(self):
+        if not self.pl.items:
+            return
+        cur = self.saved.currentText() if self.saved.currentIndex() > 0 else ""
+        n, ok = QInputDialog.getText(self, _("Uložit playlist"), _("Název playlistu:"), text=cur)
+        n = safe_name(n) if n.strip() else ""
+        if ok and n:
+            p = os.path.join(playlist_dir(), n + ".m3u8")
+            if n != cur and os.path.exists(p) and not ask(self, _("Playlist „{n}“ už existuje. Přepsat?").format(n=n)):
+                return
+            playlistio.save(p, self.pl.items, relative=False)
+            self.load_saved(n)
+            self.app.toast(_("Playlist „{n}“ je uložený.").format(n=n))
+
+    def add_to_saved(self, tracks, path=None):
+        if path is None:
+            n, ok = QInputDialog.getText(self, _("Nový playlist"), _("Název playlistu:"))
+            if not ok or not n.strip():
+                return
+            path = unique(os.path.join(playlist_dir(), safe_name(n) + ".m3u8"))
+        old = playlistio.load(path) if os.path.exists(path) else []
+        playlistio.save(path, old + tracks, relative=False)
+        self.load_saved()
+        self.app.toast(_("Přidáno do playlistu „{n}“.").format(n=os.path.basename(path)[:-5]))
+
+    def del_saved(self):
+        p = self.saved.currentData()
+        if p and ask(self, _("Smazat uložený playlist „{n}“? Hudba zůstane.").format(n=self.saved.currentText())):
+            os.remove(p)
+            self.load_saved()
+        elif not p:
+            self.app.toast(_("Nejdřív vyberte uložený playlist vpravo nahoře."))
+
+    def open_file(self):
+        p, _f = QFileDialog.getOpenFileName(self, _("Otevřít playlist"), "", "Playlist (*.m3u *.m3u8 *.pls)")
+        if p:
+            self.app.add_paths([p])
+
+    def export(self):
+        p, _f = QFileDialog.getSaveFileName(self, _("Exportovat playlist"), "playlist.m3u8", "M3U8 (*.m3u8);;M3U (*.m3u);;PLS (*.pls)")
+        if p:
+            playlistio.save(p if os.path.splitext(p)[1] else p + ".m3u8", self.pl.items)
+
+
+def plural(n):
+    return _("skladba") if n == 1 else _("skladby") if n < 5 else _("skladeb")
+
+
+class LibraryPage(Page):
+    ORDER = [("artist", "Interpret a album"), ("title", "Název"), ("added", "Naposledy přidané"),
+             ("plays", "Nejhranější"), ("year", "Nejnovější rok")]
+
+    def __init__(self, app):
+        super().__init__(app, _("Knihovna"))
+        self.stop, self.busy, self.gen = False, False, 0
+        self.q = search_box(_("Hledat interpreta, album, skladbu…"), self.reload)
+        self.genre, self.order = QComboBox(), QComboBox()
+        self.genre.setMinimumWidth(150)
+        self.q.setMinimumWidth(170)
+        for k, n in self.ORDER:
+            self.order.addItem(_(n), k)
+        self.genre.activated.connect(lambda _i: self.reload())
+        self.order.activated.connect(lambda _i: self.load_tracks())
+        self.scanb = button(_("Aktualizovat"), "update", self.scan)
+        self.v.addLayout(Flow(button(_("Přidat složku"), "folder", self.add_root, "Primary"), self.scanb,
+                              button(_("Složky"), "list", self.roots), None, self.genre, self.order, self.q, stretch=False))
+        self.artists, self.albums = QListWidget(), QListWidget()
+        self.artists.currentRowChanged.connect(lambda _i: self.load_albums())
+        self.albums.currentRowChanged.connect(lambda _i: self.load_tracks())
+        self.table = TrackTable(["n", "title", "artist", "album", "year", "genre", "duration"])
+        self.table.empty = _("Přidejte složku s hudbou a AudioForge z ní podle značek ID3 poskládá knihovnu.")
+        self.table.play.connect(self.play)
+        self.table.menu.connect(lambda ts, p: app.track_menu(ts, p, "library"))
+        for w in (self.artists, self.albums):
+            w.itemDoubleClicked.connect(lambda _i: self.play(None))
+            w.setTextElideMode(Qt.TextElideMode.ElideRight)
+            w.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        s = QSplitter()
+        for w, n in ((self.artists, 2), (self.albums, 2), (self.table, 7)):
+            s.addWidget(w)
+            s.setStretchFactor(s.count() - 1, n)
+        s.setSizes([180, 190, 640])
+        self.v.addWidget(s, 1)
+        self.pl.changed.connect(lambda: self.table.m.set_now(self.pl.current))
+        self.loaded = False
+
+    def shown(self):
+        if not self.loaded:
+            self.loaded = True
+            self.reload()
+
+    def _fill(self, w, rows, all_text):
+        w.blockSignals(True)
+        cur = w.currentItem().data(Qt.ItemDataRole.UserRole) if w.currentItem() else None
+        w.clear()
+        w.addItem(QListWidgetItem(f"{all_text} ({len(rows)})"))
+        for n, c in rows:
+            i = QListWidgetItem(f"{n or _('Neznámé')}")
+            i.setToolTip(f"{n}: {c} {plural(c)}")
+            i.setData(Qt.ItemDataRole.UserRole, n)
+            w.addItem(i)
+            if n == cur:
+                w.setCurrentItem(i)
+        if w.currentRow() < 0:
+            w.setCurrentRow(0)
+        w.blockSignals(False)
+
+    def _sel(self, w):
+        return w.currentItem().data(Qt.ItemDataRole.UserRole) if w.currentItem() else None
+
+    def reload(self):
+        q = self.q.text()
+        n, a, al, d = library.stats()
+        self.sub.setText(_("{n} skladeb, {a} interpretů, {b} alb, {t}").format(n=n, a=a, b=al, t=fmt(d)) if n else "")
+        g = self.genre.currentData()
+        self.genre.clear()
+        self.genre.addItem(_("Všechny žánry"), None)
+        for x, _c in library.groups("genre"):
+            if x:
+                self.genre.addItem(x, x)
+        self.genre.setCurrentIndex(max(0, self.genre.findData(g) if g else 0))
+        self._fill(self.artists, library.groups("artist", q, genre=self.genre.currentData()), _("Všichni interpreti"))
+        self.load_albums()
+
+    def load_albums(self):
+        self._fill(self.albums, library.groups("album", self.q.text(), self._sel(self.artists), self.genre.currentData()),
+                   _("Všechna alba"))
+        self.load_tracks()
+
+    def load_tracks(self):
+        self.gen += 1
+        gen = self.gen
+        a = (self.q.text(), self._sel(self.artists), self._sel(self.albums), self.genre.currentData(), self.order.currentData())
+
+        def done(r):
+            if gen == self.gen:
+                self.table.m.now = self.pl.current
+                self.table.set(r)
+        workers.run(lambda: library.tracks(*a), done)
+
+    def play(self, t):
+        rows = self.table.m.rows
+        if t is None:       # dvojklik na interpreta nebo album
+            QTimer.singleShot(150, lambda: self.pl.replace(self.table.m.rows))
+        elif rows:
+            self.pl.replace(rows, start=t)
+
+    def add_root(self):
+        d = QFileDialog.getExistingDirectory(self, _("Složka s hudbou"), os.path.expanduser("~"))
+        if d and d not in store.get("library"):
+            store.put("library", store.get("library") + [d])
+        if d:
+            self.scan()
+
+    def roots(self):
+        r = store.get("library")
+        if not r:
+            return self.add_root()
+        b = self.sender()
+        styled_menu(self, [("folder", p, [("trash", _("Odebrat z knihovny"), lambda p=p: self.del_root(p))]) for p in r]
+                    + [None, ("plus", _("Přidat složku s hudbou"), self.add_root)]).exec(b.mapToGlobal(b.rect().bottomLeft()))
+
+    def del_root(self, p):
+        store.put("library", [x for x in store.get("library") if x != p])
+        library.remove_root(p)
+        self.reload()
+
+    def scan(self, quiet=False):
+        if self.busy or not store.get("library"):
+            return None if self.busy or quiet else self.add_root()
+        self.busy, self.stop = True, False
+        self.scanb.setEnabled(False)
+        prog = [0]
+        t = QTimer(self)
+        t.timeout.connect(lambda: self.sub.setText(_("Prohledáno {n} skladeb…").format(n=prog[0])))
+        t.start(300)
+
+        def fin(r=None):
+            t.stop()
+            self.busy = False
+            self.scanb.setEnabled(True)
+            if self.loaded:
+                self.reload()
+            if isinstance(r, tuple) and (r[1] or not quiet):
+                self.app.toast(_("Knihovna je aktuální, nových nebo změněných: {n}").format(n=r[1]))
+            elif isinstance(r, Exception):
+                self.app.toast(str(r))
+        workers.run(lambda: library.scan(list(store.get("library")), lambda n: prog.__setitem__(0, n), lambda: self.stop),
+                    fin, fin)
+        return None
+
+
+class CloudPage(Page):
+    def __init__(self, app):
+        super().__init__(app, _("Cloud"), _("pCloud, Nextcloud a další přes WebDAV"))
+        self.acc, self.path, self.gen = None, "/", 0
+        self.cb = QComboBox()
+        self.cb.setMinimumWidth(200)
+        self.cb.activated.connect(lambda _i: self.go("/"))
+        self.where = label("", "Muted")
+        self.v.addLayout(Flow(button(_("Připojit cloud"), "plus", self.add, "Primary"), self.cb,
+                              tool("trash", _("Odpojit účet"), self.remove), tool("up", _("O složku výš"), self.up),
+                              self.where, None, button(_("Přehrát složku"), "play", lambda: self.whole(True)),
+                              button(_("Přidat složku"), "plus", lambda: self.whole(False)), stretch=False))
+        self.ls = RowList(lambda d: d.get("obj") is not None and self.pl.current is not None
+                          and d["obj"].path == self.pl.current.path)
+        self.ls.activated_.connect(self.open)
+        self.ls.menu.connect(self.menu)
+        self.v.addWidget(self.ls, 1)
+        self.pl.changed.connect(self.ls.viewport().update)
+        self.fill()
+
+    def fill(self, pick=None):
+        self.cb.clear()
+        for a in store.get("clouds"):
+            self.cb.addItem(f"{a['name']} – {a['user']}", a["id"])
+        self.cb.setCurrentIndex(max(0, self.cb.findData(pick)) if self.cb.count() else -1)
+        self.cb.setVisible(self.cb.count() > 0)
+        self.ls.empty = "" if self.cb.count() else _("Připojte pCloud nebo jiné úložiště a hudbu z něj přehrávejte bez stahování.")
+        self.ls.m.set([])
+        self.done_first = False
+
+    def shown(self):
+        if self.cb.count() and not self.done_first:
+            self.go("/")
+
+    def add(self):
+        d = CloudDialog(self)
+        if d.exec() and d.acc:
+            self.fill(d.acc["id"])
+            self.go("/")
+
+    def remove(self):
+        if self.cb.currentData() and ask(self, _("Odpojit účet {n}?").format(n=self.cb.currentText())):
+            webdav.remove_account(self.cb.currentData())
+            self.fill()
+            self.shown()
+
+    def up(self):
+        if self.path.strip("/"):
+            self.go("/" + "/".join(self.path.strip("/").split("/")[:-1]))
+
+    def go(self, path):
+        self.acc = webdav.account(self.cb.currentData())
+        if not self.acc:
+            return
+        self.done_first, self.path = True, path
+        self.gen += 1
+        gen, acc = self.gen, self.acc
+        self.where.setText(path)
+        self.ls.m.set([])
+        self.ls.empty = _("Načítám…")
+
+        def done(r):
+            if gen != self.gen:
+                return
+            rows = []
+            from .tags import is_audio
+            for n, p, isdir, size in r:
+                if isdir:
+                    rows.append({"title": n, "sub": _("Složka"), "tile": "folder", "dir": p})
+                elif is_audio(n):
+                    t = webdav.make_track(acc, p)
+                    rows.append({"title": n, "sub": f"{size / 1e6:.1f} MB", "tile": "music", "obj": t})
+            self.ls.empty = _("V této složce není žádná hudba.")
+            self.ls.m.set(rows)
+
+        def fail(e):
+            if gen == self.gen:
+                self.ls.empty = _("Heslo už neplatí, připojte účet znovu.") if str(e) == "auth" else _("Nejde se připojit: {e}").format(e=e)
+                self.ls.viewport().update()
+        workers.run(lambda: webdav.listdir(acc, path), done, fail)
+
+    def open(self, d):
+        if d.get("dir"):
+            self.go(d["dir"])
+        else:
+            ts = [r["obj"] for r in self.ls.m.rows if r.get("obj")]
+            self.pl.replace(ts, start=d["obj"])
+
+    def menu(self, rows, pos):
+        def use(play):
+            files = [r["obj"] for r in rows if r.get("obj")]
+            if files:
+                self.pl.add(files, play)
+            for r in rows:
+                if r.get("dir"):
+                    self.folder(r["dir"], play and not files)
+        styled_menu(self, [("play", _("Přehrát"), lambda: use(True)), ("plus", _("Přidat do playlistu"), lambda: use(False))]).exec(pos)
+
+    def whole(self, play):
+        if self.acc:
+            self.folder(self.path, play)
+
+    def folder(self, p, play):
+        self.app.toast(_("Procházím složku na cloudu…"))
+        acc = self.acc
+
+        def done(ts):
+            if not ts:
+                self.app.toast(_("V této složce není žádná hudba."))
+            elif play:
+                self.pl.replace(ts)
+            else:
+                self.pl.add(ts)
+                self.app.toast(_("Přidáno skladeb: {n}").format(n=len(ts)))
+        workers.run(lambda: webdav.walk(acc, p), done, lambda e: self.app.toast(_("Nejde se připojit: {e}").format(e=e)))
+
+
+class SoundCloudPage(Page):
+    def __init__(self, app):
+        super().__init__(app, "SoundCloud", _("hledání, odkazy na skladby, sety a profily"))
+        self.gen = 0
+        self.q = QLineEdit()
+        self.q.setPlaceholderText(_("Název, interpret nebo odkaz soundcloud.com/…"))
+        self.q.returnPressed.connect(self.search)
+        h = QHBoxLayout()
+        h.addWidget(self.q, 1)
+        h.addWidget(button(_("Hledat"), "search", self.search, "Primary"))
+        h.addWidget(button(_("Přehrát vše"), "play", lambda: self.all(True)))
+        h.addWidget(button(_("Přidat vše"), "plus", lambda: self.all(False)))
+        self.v.addLayout(h)
+        self.ls = RowList(lambda d: self.pl.current is not None and d["obj"].path == self.pl.current.path)
+        self.ls.empty = _("Zadejte název nebo vložte odkaz na skladbu, set nebo profil.")
+        self.ls.activated_.connect(lambda d: self.pl.add([copy(d["obj"])], True))
+        self.ls.menu.connect(self.menu)
+        self.pl.changed.connect(self.ls.viewport().update)
+        self.v.addWidget(self.ls, 1)
+        self.foot = label("", "Muted")
+        self.up = button(_("Aktualizovat modul"), "update", self.update_mod)
+        self.v.addLayout(Flow(self.foot, None, self.up, stretch=False))
+
+    def shown(self):
+        if not self.foot.text():
+            workers.run(soundcloud.version, lambda v: self.foot.setText(
+                _("Modul yt-dlp {v}. Když SoundCloud přestane hrát, pomůže aktualizace.").format(v=v) if v
+                else _("Chybí modul yt-dlp. Klikněte na Aktualizovat modul a stáhne se.")))
+
+    def search(self):
+        s = self.q.text().strip()
+        if not s:
+            return
+        self.gen += 1
+        gen = self.gen
+        self.ls.m.set([])
+        self.ls.empty = _("Hledám…")
+
+        def done(ts):
+            if gen == self.gen:
+                self.ls.empty = _("Nic se nenašlo.")
+                self.ls.m.set([{"title": t.title, "sub": t.artist + (f" · {t.genre}" if t.genre else ""), "image": t.cover,
+                                "right": fmt(t.duration) if t.duration else "", "obj": t} for t in ts])
+
+        def fail(e):
+            if gen == self.gen:
+                self.ls.empty = (_("Chybí modul yt-dlp. Klikněte na Aktualizovat modul a stáhne se.")
+                                 if isinstance(e, soundcloud.Missing) else
+                                 _("SoundCloud neodpověděl. Zkuste Aktualizovat modul.") + f"\n\n{str(e)[-200:]}")
+                self.ls.viewport().update()
+        workers.run((lambda: soundcloud.link(s)) if soundcloud.is_link(s) else (lambda: soundcloud.search(s)), done, fail)
+
+    def all(self, play):
+        ts = [copy(r["obj"]) for r in self.ls.m.rows]
+        if ts:
+            self.pl.replace(ts) if play else self.pl.add(ts)
+
+    def menu(self, rows, pos):
+        ts = [copy(r["obj"]) for r in rows]
+        styled_menu(self, [("play", _("Přehrát"), lambda: self.pl.add(ts, True)),
+                           ("plus", _("Přidat do playlistu"), lambda: self.pl.add(ts)), None,
+                           ("external", _("Otevřít na SoundCloudu"), lambda: webbrowser.open(ts[0].path))]).exec(pos)
+
+    def update_mod(self):
+        self.up.setEnabled(False)
+        self.foot.setText(_("Stahuji a ověřuji yt-dlp…"))
+
+        def done(now):
+            self.up.setEnabled(True)
+            self.foot.setText(_("Hotovo, SoundCloud je připravený.") if now else _("Hotovo, nová verze naběhne po restartu AudioForge."))
+        workers.run(soundcloud.update, done, lambda e: (self.up.setEnabled(True), self.foot.setText(
+            _("Aktualizace se nepovedla: {e}").format(e=e))))
+
+
+def copy(t):
+    return Track.from_dict(t.to_dict())
+
+
+class DjPage(Page):
+    def __init__(self, app):
+        super().__init__(app, "Auto DJ", _("srovná rytmus a skladby smíchá jako na diskotéce"))
+        self.on = button(_("Zapnout Auto DJ"), "disc", self.toggle, "Primary")
+        self.now = button(_("Mixnout teď"), "next", self.pl.mix_now, tip=_("Přejde na další skladbu na nejbližším taktu"))
+        self.len = QComboBox()
+        for n in (8, 16, 32, 64):
+            self.len.addItem(_("{n} dob").format(n=n), n)
+        self.len.setCurrentIndex(1)
+        self.len.activated.connect(self.set_len)
+        self.v.addLayout(Flow(self.on, self.now, button(_("Srovnat podle tempa a tóniny"), "list", app.dj_sort), None,
+                              label(_("Délka přechodu"), "Muted"), self.len, stretch=False))
+        self.a, self.b = DeckView("A", 0), DeckView("B", 1)
+        self.v.addWidget(self.a)
+        self.v.addWidget(self.b)
+        self.info = label("", "H3", True)
+        self.v.addWidget(self.info)
+        self.v.addWidget(label(_("Tempo se srovná do 8 % jako posuvníkem na gramofonu, v půlce přechodu se prohodí basy "
+                                 "a rychlost se pak nenápadně vrátí. Když se tempa liší víc, skladba skončí ozvěnou a nová "
+                                 "nastoupí na první dobu."), "Muted", True))
+        self.table = TrackTable(["title", "artist", "duration"])
+        self.table.play.connect(self.pl.play)
+        self.table.empty = _("Naplňte playlist hudbou.")
+        self.v.addWidget(self.table, 1)
+        self.pl.listChanged.connect(self.refresh)
+        self.pl.changed.connect(self.refresh)
+        self.pl.analysis.connect(lambda _t: self.refresh())
+        self.pl.mixing.connect(lambda _b: self.refresh())
+
+    def shown(self):
+        self.refresh()
+
+    def set_len(self):
+        self.pl.dj_beats = self.len.currentData()
+        self.pl.reprepare()
+
+    def toggle(self):
+        self.pl.set_dj(not self.pl.dj)
+        self.refresh()
+
+    def refresh(self):
+        self.on.setText(" " + (_("Vypnout Auto DJ") if self.pl.dj else _("Zapnout Auto DJ")))
+        if not self.isVisible():
+            return
+        i = self.pl.index()
+        self.table.set(self.pl.items[i + 1:i + 40] if i >= 0 else self.pl.items[:40])
+        a, b = self.pl.current, self.pl.next_track
+        da, db = (self.pl.dj_info.get(t.path) if t else None for t in (a, b))
+        s = ""
+        if self.pl.engine.tr:
+            s = _("Mixuju…")
+        elif da and db and self.pl.dj:
+            from . import autodj
+            if autodj.matchable(da, db):
+                pc = (autodj.ratio(da["bpm"], db["bpm"]) - 1) * 100
+                k = [_("tóniny ladí"), _("tóniny se snesou"), _("tóniny se tlučou")][autodj.key_distance(da["key"], db["key"])]
+                s = _("Plynulý mix: deck B pojede o {p:+.1f} %, {k}.").format(p=pc, k=k)
+            else:
+                s = _("Tempa jsou moc daleko od sebe, přechod bude s ozvěnou.")
+        self.info.setText(s)
+        self.step()
+
+    def step(self):
+        a, b, pl = self.pl.current, self.pl.next_track, self.pl
+        inf = pl.dj_info
+        p = getattr(pl, "dj_plan", None)
+        mark = (p.out_at, p.out_at + p.length) if p and p.out_at and pl.dj and b else None
+        self.a.set(a, inf.get(a.path) if a else None, pl.position() if a else 0, mark)
+        self.b.set(b, inf.get(b.path) if b else None)
+
+
+class EqPage(Page):
+    def __init__(self, app):
+        super().__init__(app, _("Ekvalizér"))
+        c = store.cfg()
+        self.on = QCheckBox(_("Zapnutý"))
+        self.on.setChecked(c["eq_on"])
+        self.on.toggled.connect(self.toggled)
+        self.pre = QComboBox()
+        self.pre.setMinimumWidth(190)
+        self.pre.activated.connect(self.preset)
+        self.v.addLayout(Flow(self.on, 12, label(_("Předvolba"), "Muted"), self.pre, button(_("Uložit vlastní"), "save", self.save),
+                              button(_("Smazat vlastní"), "trash", self.delete), None,
+                              button(_("Vynulovat"), "restore", self.reset), stretch=False))
+        h = QHBoxLayout()
+        h.setContentsMargins(20, 18, 20, 14)
+        h.setSpacing(4)
+        self.sl = [EqSlider("PRE", c["eq_preamp"])]
+        h.addWidget(self.sl[0], 1)
+        h.addSpacing(26)
+        for i, f in enumerate(dsp.BANDS):
+            s = EqSlider(f"{f // 1000}k" if f >= 1000 else str(f), c["eq_bands"][i])
+            self.sl.append(s)
+            h.addWidget(s, 1)
+        self.t = QTimer(self)
+        self.t.setSingleShot(True)
+        self.t.timeout.connect(store.save)
+        for s in self.sl:
+            s.changed.connect(self.moved)
+        self.v.addWidget(card(h), 3)
+
+        b = QVBoxLayout()
+        b.setContentsMargins(20, 14, 20, 14)
+        b.setSpacing(8)
+        b.addWidget(label(_("Přechody a hlasitost"), "H2"))
+        self.xf = QComboBox()
+        for n in (0, 1, 2, 3, 5, 8, 12):
+            self.xf.addItem(_("Bez mezery (gapless)") if n == 0 else _("Prolnout {n} s").format(n=n), n)
+        self.xf.setCurrentIndex(max(0, self.xf.findData(c["crossfade"])))
+        self.xf.activated.connect(lambda _i: (store.put("crossfade", self.xf.currentData()), self.pl.reprepare()))
+        rg = QCheckBox(_("Srovnat hlasitost skladeb podle značek ReplayGain"))
+        rg.setChecked(c["replaygain"])
+        rg.toggled.connect(lambda v: store.put("replaygain", v))
+        b.addLayout(Flow(label(_("Mezi skladbami"), "Muted"), self.xf, 20, rg))
+        self.v.addWidget(card(b))
+        self.v.addStretch(1)
+        self.fill()
+
+    def shown(self):
+        c = store.cfg()
+        self.on.setChecked(c["eq_on"])
+        for s, v in zip(self.sl, [c["eq_preamp"]] + c["eq_bands"]):
+            s.set(v)
+        self.match()
+
+    def fill(self):
+        self.pre.clear()
+        self.pre.addItem(_("Vlastní"), None)
+        for n, v in dsp.PRESETS.items():
+            self.pre.addItem(_(n), v)
+        for n, v in store.get("eq_presets").items():
+            self.pre.addItem("★ " + n, v)
+        self.match()
+
+    def match(self):
+        b = store.get("eq_bands")
+        i = next((i for i in range(1, self.pre.count()) if self.pre.itemData(i) == b), 0)
+        self.pre.setCurrentIndex(i)
+
+    def toggled(self, v):
+        store.put("eq_on", v)
+        self.pl.apply_eq()
+
+    def moved(self, _v=0):
+        store.put("eq_preamp", self.sl[0].v, False)
+        store.put("eq_bands", [s.v for s in self.sl[1:]], False)
+        self.on.setChecked(True)
+        self.pl.apply_eq()
+        self.match()
+        self.t.start(600)
+
+    def preset(self, i):
+        v = self.pre.itemData(i)
+        if v:
+            for s, x in zip(self.sl[1:], v):
+                s.set(float(x))
+            self.sl[0].set(-max(0.0, max(v)) / 2)       # rezerva proti přebuzení
+            self.moved()
+
+    def reset(self):
+        for s in self.sl:
+            s.set(0.0)
+        self.moved()
+
+    def save(self):
+        n, ok = QInputDialog.getText(self, _("Uložit předvolbu"), _("Název předvolby:"))
+        if ok and n.strip():
+            store.get("eq_presets")[n.strip()[:40]] = list(store.get("eq_bands"))
+            store.save()
+            self.fill()
+
+    def delete(self):
+        n = self.pre.currentText()
+        if n.startswith("★ ") and store.get("eq_presets").pop(n[2:], None):
+            store.save()
+            self.fill()
+        else:
+            self.app.toast(_("Vyberte vlastní předvolbu označenou hvězdičkou."))
+
+
+class VisPage(Page):
+    NAMES = [("bars", "Sloupce se špičkami"), ("mirror", "Zrcadlo"), ("wave", "Osciloskop"), ("circle", "Kruh"),
+             ("fall", "Vodopád"), ("tunnel", "Tunel")]
+
+    def __init__(self, app):
+        super().__init__(app, _("Vizualizace"))
+        self.chips = {}
+        row = Flow(stretch=False)
+        for k, n in self.NAMES:
+            b = button(_(n), None, lambda k=k: self.pick(k), "Chip")
+            b.setCheckable(True)
+            self.chips[k] = b
+            row.addWidget(b)
+        row.addStretch()
+        row.addWidget(button(_("Na celou obrazovku"), "full", self.full, "Primary", tip="F11"))
+        self.v.addLayout(row)
+        self.vis = BigVis(self.pl)
+        self.vis.leave.connect(self.full)
+        self.box = QVBoxLayout()
+        self.box.addWidget(self.vis)
+        self.v.addLayout(self.box, 1)
+        self.pick(store.get("vis_big"))
+
+    def pick(self, k):
+        k = k if k in self.chips else "bars"
+        store.put("vis_big", k)
+        for n, b in self.chips.items():
+            b.setChecked(n == k)
+
+    def full(self):
+        w = self.vis
+        if w.isFullScreen():
+            w.setWindowFlags(Qt.WindowType.Widget)
+            w.unsetCursor()
+            self.box.addWidget(w)
+            w.show()
+            self.pick(store.get("vis_big"))
+        else:
+            w.setParent(None)
+            w.setWindowTitle("AudioForge")
+            w.setCursor(Qt.CursorShape.BlankCursor)
+            w.showFullScreen()
+            w.setFocus()
+
+
+class LastfmPage(Page):
+    PERIODS = [("7day", "Týden"), ("1month", "Měsíc"), ("12month", "Rok"), ("overall", "Celkem")]
+
+    def __init__(self, app):
+        super().__init__(app, "Last.fm")
+        self.token, self.poll = None, QTimer(self)
+        self.poll.setInterval(3000)
+        self.poll.timeout.connect(self.check)
+        self.tries = 0
+        # klíč aplikace
+        k = QVBoxLayout()
+        k.setContentsMargins(20, 16, 20, 16)
+        k.setSpacing(9)
+        k.addWidget(label(_("Klíč aplikace"), "H2"))
+        k.addWidget(label(_("Last.fm chce, aby se každá aplikace jednou zdarma zaregistrovala. Vyplňte jen název "
+                            "AudioForge, zbytek nechte prázdný, a sem zkopírujte API key a Shared secret."), "Muted", True))
+        self.key, self.sec = QLineEdit(), QLineEdit()
+        self.key.setPlaceholderText("API key")
+        self.sec.setPlaceholderText("Shared secret")
+        self.sec.setEchoMode(QLineEdit.EchoMode.Password)
+        k.addWidget(self.key)
+        k.addWidget(self.sec)
+        k.addLayout(Flow(button(_("Zaregistrovat na Last.fm"), "external",
+                                lambda: webbrowser.open("https://www.last.fm/api/account/create")),
+                         button(_("Uložit klíč"), "save", self.save_key, "Primary")))
+        self.kcard = card(k)
+        self.v.addWidget(self.kcard)
+        # účet
+        a = QVBoxLayout()
+        a.setContentsMargins(20, 16, 20, 16)
+        a.setSpacing(10)
+        self.who = label("", "H2")
+        self.note = label("", "Muted", True)
+        self.login = button(_("Přihlásit se"), "user", self.do_login, "Primary")
+        self.out = button(_("Odhlásit"), "power", self.do_logout)
+        self.chk = button(_("Změnit klíč"), "edit", lambda: self.kcard.setVisible(True))
+        a.addLayout(Flow(self.who, None, self.chk, self.login, self.out, stretch=False))
+        a.addWidget(self.note)
+        c = store.get("lastfm")
+        self.sc = QCheckBox(_("Zapisovat poslech (scrobbling)"))
+        self.sr = QCheckBox(_("Zapisovat i skladby z internetových rádií"))
+        self.sc.setChecked(c["scrobble"])
+        self.sr.setChecked(c["radio"])
+        self.sc.toggled.connect(lambda v: self.opt("scrobble", v))
+        self.sr.toggled.connect(lambda v: self.opt("radio", v))
+        a.addLayout(Flow(self.sc, 16, self.sr))
+        self.acard = card(a)
+        self.v.addWidget(self.acard)
+        self.stats = QWidget()
+        g = QHBoxLayout(self.stats)
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setSpacing(14)
+        lv, rv = QVBoxLayout(), QVBoxLayout()
+        lv.addWidget(label(_("Naposledy hrálo"), "H3"))
+        self.recent = RowList()
+        self.recent.empty = _("Zatím nic.")
+        lv.addWidget(self.recent)
+        self.per = QComboBox()
+        for p, n in self.PERIODS:
+            self.per.addItem(_(n), p)
+        self.per.setCurrentIndex(1)
+        self.per.activated.connect(lambda _i: self.load())
+        rv.addLayout(Flow(label(_("Nejhranější interpreti"), "H3"), None, self.per, stretch=False))
+        self.top = RowList()
+        self.top.empty = _("Zatím nic.")
+        rv.addWidget(self.top)
+        g.addLayout(lv, 3)
+        g.addLayout(rv, 2)
+        self.v.addWidget(self.stats, 1)
+        self.fill = QWidget()
+        self.v.addWidget(self.fill, 1)
+        self.pl.lastfmChanged.connect(self.state)
+        self.state()
+
+    def opt(self, k, v):
+        store.get("lastfm")[k] = v
+        store.save()
+
+    def save_key(self):
+        a, b = self.key.text().strip(), self.sec.text().strip()
+        if len(a) != 32 or len(b) != 32:
+            self.app.toast(_("Klíč i secret mají mít 32 znaků."))
+            return
+        c = store.get("lastfm")
+        c.update(key=a, secret=b, session="", user="")
+        store.save()
+        self.state()
+
+    def state(self):
+        r, lg, c = lastfm.ready(), lastfm.logged(), store.get("lastfm")
+        self.kcard.setVisible(not r)
+        self.acard.setVisible(r)
+        self.login.setVisible(not lg)
+        self.out.setVisible(lg)
+        self.chk.setVisible(not lg and bool(c["key"]))
+        self.stats.setVisible(lg)
+        self.fill.setVisible(not lg)
+        self.who.setText(_("Přihlášen: {u}").format(u=c["user"]) if lg else _("Nepřihlášeno"))
+        n = len(lastfm.pending())
+        self.note.setText(_("Čeká na odeslání: {n}").format(n=n) if n else _("Poslech se zapisuje do vašeho profilu.") if lg
+                          else _("Otevře se prohlížeč, tam jen potvrdíte přístup. Heslo AudioForge nikdy neuvidí."))
+        if lg and self.isVisible():
+            self.load()
+
+    def shown(self):
+        self.state()
+
+    def do_login(self):
+        self.login.setEnabled(False)
+
+        def ok(t):
+            self.token, self.tries = t, 0
+            webbrowser.open(lastfm.auth_url(t))
+            self.note.setText(_("Potvrďte přístup v prohlížeči, tady se to samo dokončí."))
+            self.poll.start()
+
+        def bad(e):
+            self.login.setEnabled(True)
+            self.note.setText(_("Last.fm odmítl klíč aplikace, zkontrolujte ho.") if getattr(e, "code", 0) in (10, 13, 26)
+                              else f"Last.fm: {e}")
+            if getattr(e, "code", 0) in (10, 13, 26):
+                self.kcard.setVisible(True)
+        workers.run(lastfm.get_token, ok, bad)
+
+    def check(self):
+        self.tries += 1
+        if self.tries > 100:
+            self.poll.stop()
+            self.login.setEnabled(True)
+            return self.note.setText(_("Přihlášení vypršelo, zkuste to znovu."))
+        tok = self.token
+
+        def ok(u):
+            if u and self.poll.isActive():
+                self.poll.stop()
+                self.login.setEnabled(True)
+                self.app.toast(_("Přihlášeno k Last.fm jako {u}.").format(u=u))
+                self.state()
+                self.pl.flush_scrobbles()
+        workers.run(lambda: lastfm.get_session(tok), ok, pool="serial")
+        return None
+
+    def do_logout(self):
+        lastfm.logout()
+        self.state()
+
+    def load(self):
+        def rec(r):
+            now = time.time()
+
+            def ago(t):
+                d = int(now - t) // 60
+                return _("teď") if not t or d < 1 else f"{d} min" if d < 60 else f"{d // 60} h" if d < 1440 else \
+                    _("{n} dní").format(n=d // 1440)
+            self.recent.m.set([{"title": x["title"], "sub": x["artist"], "tile": "music", "right": ago(x["time"])} for x in r])
+        workers.run(lastfm.recent, rec, lambda e: self.note.setText(f"Last.fm: {e}"))
+        p = self.per.currentData()
+        workers.run(lambda: lastfm.top_artists(p), lambda r: self.top.m.set(
+            [{"title": n, "sub": _("{n} přehrání").format(n=c)} for n, c in r]))
+
+
+def skin_thumb(c, w=196, h=112):
+    """Zmenšený náhled okna v barvách skinu."""
+    pm = QPixmap(w * 2, h * 2)
+    pm.setDevicePixelRatio(2)
+    pm.fill(QColor(c["bg"]))
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+
+    def box(x, y, bw, bh, col, r=4):
+        p.setBrush(QColor(col))
+        p.drawRoundedRect(x, y, bw, bh, r, r)
+    box(0, 0, 40, h, c["side"], 0)
+    for i in range(5):
+        box(7, 12 + i * 13, 26, 6, c["accent"] if i == 0 else c["hover"], 3)
+    box(48, 8, w - 56, 48, c["surface"], 6)
+    box(54, 14, w - 68, 28, c["lcd"], 4)
+    box(60, 20, 34, 5, c["lcd_fg"], 2)
+    box(60, 30, 22, 5, c["lcd_dim"], 2)
+    for i, v in enumerate((9, 15, 20, 13, 17, 8, 12, 18, 10, 14, 7, 5)):
+        for k in range(v // 4):
+            q = c["viz"][min(2, k * 3 // 5)]
+            box(104 + i * 6, 38 - k * 4, 4, 3, q, 1)
+    box(54, 47, w - 68, 3, c["border"], 1)
+    box(54, 47, 60, 3, c["accent"], 1)
+    for i in range(4):
+        box(48, 63 + i * 12, w - 56, 9, c["surface2"] if i % 2 else c["surface"], 3)
+        box(53, 66 + i * 12, 40 + i * 13 % 30, 3, c["accent"] if i == 1 else c["text"], 1)
+    p.end()
+    return pm
+
+
+class SkinsPage(Page):
+    def __init__(self, app):
+        super().__init__(app, _("Skiny"), _("umí i klasické skiny Winampu (.wsz)"))
+        self.v.addLayout(Flow(button(_("Přidat skin"), "plus", self.add, "Primary"), button(_("Vytvořit vlastní"), "palette", self.create),
+                              button(_("Stáhnout skiny Winampu"), "external", lambda: webbrowser.open("https://skins.webamp.org/"),
+                                     tip="skins.webamp.org"),
+                              None, button(_("Klasické okno"), "window", app.to_classic), stretch=False))
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        self.body = QWidget()
+        self.g = QGridLayout(self.body)
+        self.g.setContentsMargins(0, 0, 6, 0)
+        self.g.setSpacing(14)
+        self.g.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        sc.setWidget(self.body)
+        self.v.addWidget(sc, 1)
+        self.cols = 0
+
+    def shown(self):
+        self.refresh()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.isVisible() and max(1, (self.width() - 50) // 234) != self.cols:
+            self.refresh()
+
+    def refresh(self):
+        while self.g.count():
+            w = self.g.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        self.cols = max(1, (self.width() - 50) // 234)
+        for i, (sid, name, kind) in enumerate(skins.names()):
+            c = skins.colors(sid)
+            v = QVBoxLayout()
+            v.setContentsMargins(11, 11, 11, 9)
+            v.setSpacing(7)
+            im = label("")
+            im.setPixmap(skin_thumb(c))
+            v.addWidget(im)
+            on = sid == store.get("theme")
+            n = label(_(name) if kind == "builtin" else name, "H3")
+            n.setMaximumWidth(130)
+            row = Flow(n, None, stretch=False)
+            row.setSpacing(2)
+            if kind != "builtin":
+                row.addWidget(tool("trash", _("Odebrat skin"), lambda s=sid: self.remove(s), 16))
+            if kind == "custom":
+                row.addWidget(tool("edit", _("Upravit barvy"), lambda s=sid, n=name: self.create(s, n), 16))
+            if on:
+                b = label("")
+                b.setPixmap(theme.pixmap("check", theme.TINT["check"], 20, 2.4))
+                row.addWidget(b)
+            v.addLayout(row)
+            f = card(v)
+            f.setFixedWidth(220)
+            f.setCursor(Qt.CursorShape.PointingHandCursor)
+            if on:
+                f.setStyleSheet(f"#Card {{ border: 2px solid {theme.T['accent']}; }}")
+            f.mousePressEvent = lambda _e, s=sid: QTimer.singleShot(0, lambda: self.app.set_skin(s))
+            self.g.addWidget(f, i // self.cols, i % self.cols)
+
+    def add(self):
+        ps, _f = QFileDialog.getOpenFileNames(self, _("Přidat skin"), "", _("Skiny") + " (*.wsz *.zip *.afskin)")
+        self.install(ps)
+
+    def install(self, ps):
+        last = None
+        for p in ps:
+            try:
+                last = skins.install(p)
+            except Exception as e:  # noqa: BLE001 – cizí soubor může být poškozený jakkoli
+                self.app.toast(f"{os.path.basename(p)}: {e}")
+        if last:
+            self.app.set_skin(last)
+
+    def remove(self, sid):
+        if ask(self, _("Odebrat tento skin?")):
+            skins.remove(sid)
+            self.app.set_skin("dark" if store.get("theme") == sid else store.get("theme"))
+
+    def create(self, sid=None, name=""):
+        old = store.get("theme")
+        d = SkinDialog(self, name or _("Můj skin"), skins.colors(sid or old), self.app.paint_colors)
+        if d.exec():
+            new = skins.save_custom(d.name.text().strip() or _("Můj skin"), d.c)
+            if sid and new != sid:
+                skins.remove(sid)
+            self.app.set_skin(new)
+        else:
+            self.app.set_skin(old)

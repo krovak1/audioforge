@@ -1,0 +1,39 @@
+Name:           audioforge
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        AudioForge – přehrávač hudby a internetových rádií
+License:        GPL-3.0-or-later
+URL:            https://github.com/krovak1/audioforge
+Source0:        audioforge-%{version}.tar.gz
+BuildArch:      noarch
+Requires:       python3 python3-pyqt6 qt6-qtsvg qt6-qtmultimedia python3-numpy python3-mutagen /usr/bin/ffmpeg
+Recommends:     yt-dlp python3-keyring
+
+%description
+Modernizovaný Winamp: skiny .wsz, desetipásmový ekvalizér, vizualizace, knihovna podle
+značek ID3, rádia z celého světa s nahráváním do MP3, Auto DJ, SoundCloud, Last.fm
+a hudba z pCloudu přes WebDAV.
+
+%prep
+%autosetup
+
+%build
+
+%install
+bash packaging/install-files.sh %{buildroot}
+
+%files
+%{_bindir}/audioforge
+%{_datadir}/audioforge
+%{_datadir}/applications/audioforge.desktop
+%{_datadir}/kio/servicemenus/audioforge.desktop
+%{_datadir}/icons/hicolor/scalable/apps/audioforge.svg
+%{_datadir}/pixmaps/audioforge.svg
+
+%post
+gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
+update-desktop-database -q 2>/dev/null || :
+
+%changelog
+* Wed Dec 23 2026 Marek Chromý <marekchromy@seznam.cz> - 0.1.0-1
+- První beta

@@ -1,0 +1,572 @@
+"""Přehrávač: fronta skladeb, náhodné pořadí, opakování, Auto DJ, Last.fm. Bez oken."""
+import os
+import random
+import time
+
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+
+from . import autodj, lastfm, library, playlistio, radio, soundcloud, store, tags, webdav, workers
+from .engine import Engine, Plan, Source
+from .i18n import tr as _
+from .streams import ffmpeg, split_title
+from .tags import Track
+
+
+class Player(QObject):
+    changed = pyqtSignal()              # jiná skladba nebo její údaje
+    stateChanged = pyqtSignal(str)
+    listChanged = pyqtSignal()
+    analysis = pyqtSignal(object)       # hotový rozbor skladby pro Auto DJ
+    loved = pyqtSignal(bool)
+    toast = pyqtSignal(str)
+    lastfmChanged = pyqtSignal()
+    mixing = pyqtSignal(bool)
+
+    def __init__(self):
+        super().__init__()
+        c = store.cfg()
+        self.items, self.current, self.state = [], None, "stopped"
+        self.next_track, self.token, self.ptoken = None, 0, 0
+        self.history, self.errors = [], 0
+        self.cover, self.dj, self.dj_info = None, False, {}
+        self.dj_beats = 16
+        self.info, self.live = {}, ("", "")
+        self.is_loved = False
+        self._auth_dead = False
+        self.engine = e = Engine(c["volume"] / 100, c["device"])
+        e.balance = c["balance"] / 100
+        e.state.connect(self._state)
+        e.advanced.connect(self._advanced)
+        e.ended.connect(self._ended)
+        e.failed.connect(self._failed)
+        e.wantNext.connect(self._want)
+        e.title.connect(self._radio_title)
+        e.info.connect(self._stream_info)
+        e.mixing.connect(self.mixing)
+        self.apply_eq()
+        self.scrob = lastfm.Scrobbler()
+        self._last = (time.monotonic(), 0.0)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._second)
+        self.timer.start(1000)
+
+    # --- fronta ---
+    def index(self, t=None):
+        t = t or self.current
+        return next((i for i, x in enumerate(self.items) if x is t), -1)
+
+    def add(self, tracks, play=False, at=None):
+        tracks = list(tracks)
+        if not tracks:
+            return
+        at = len(self.items) if at is None else at
+        self.items[at:at] = tracks
+        self.listChanged.emit()
+        self.fill_tags(tracks)
+        if play:
+            self.play(tracks[0])
+        else:
+            self.reprepare()
+
+    def replace(self, tracks, play=True, start=None):
+        tracks = list(tracks)
+        self.items = tracks
+        self.history.clear()
+        self.listChanged.emit()
+        self.fill_tags(tracks)
+        if play and tracks:
+            self.play(start or (random.choice(tracks) if store.get("shuffle") else tracks[0]))
+        else:
+            self.reprepare()
+
+    def remove(self, tracks):
+        ids = {id(t) for t in tracks}
+        self.items = [t for t in self.items if id(t) not in ids]
+        self.listChanged.emit()
+        self.reprepare()
+
+    def reorder(self, items):
+        self.items = items
+        self.listChanged.emit()
+        self.reprepare()
+
+    def fill_tags(self, tracks):
+        todo = [t for t in tracks if t.kind in ("file", "dav") and not t.tagged]
+        for i in range(0, len(todo), 8):
+            part = todo[i:i + 8]
+
+            def job(part=part):
+                out = []
+                for t in part:
+                    try:
+                        out.append((t, webdav.read_tags(t.path)[0] if t.kind == "dav" else tags.read(t.path)))
+                    except Exception:  # noqa: BLE001 – bez značek se hraje dál
+                        pass
+                return out
+            workers.run(job, self._tags_ready, pool="tags")
+
+    def _tags_ready(self, pairs):
+        for t, n in pairs:
+            for k in tags.FIELDS + ("duration", "gain", "tagged"):
+                if getattr(n, k) or k == "tagged":
+                    setattr(t, k, getattr(n, k))
+            if t is self.current:
+                self.changed.emit()
+                self._begin_scrobble()
+        self.listChanged.emit()
+
+    def total(self):
+        return sum(t.duration for t in self.items)
+
+    # --- ovládání ---
+    def play(self, t=None, start=0.0):
+        if t is None:
+            if self.state == "paused":
+                return self.toggle()
+            t = self.current if self.current and (self.index() >= 0 or self.current.live) else self.items[0] if self.items else None
+            if t is None:
+                return
+        if not ffmpeg():
+            self.toast.emit(_("Chybí ffmpeg – bez něj AudioForge nic nepřehraje."))
+            return
+        if self.current is not None and t is not self.current:
+            self.history.append(self.current)
+            del self.history[:-200]
+        self.token += 1
+        self._set_current(t)
+        self._resolve(t, start, self.token, self.engine.load)
+
+    def _resolve(self, t, start, token, use):
+        """Zjistí konečnou adresu (SoundCloud ji vydává jen na chvíli) a předá ji enginu."""
+        g = (t.gain or 0.0) if store.get("replaygain") and t.gain is not None else 0.0
+        prep = use != self.engine.load
+
+        def go(r):
+            url, headers = r
+            if token == (self.ptoken if prep else self.token):
+                use(Source(t, url, headers, start, g, precise=0 < start < 60 and prep))
+
+        def bad(e):
+            if token == self.token and not prep:
+                self._failed(t, str(e))
+        if t.kind == "sc":
+            self._state("buffering") if not prep else None
+
+            def job():
+                url, h, preview, full = soundcloud.resolve(t.path)
+                return url, h, preview, full
+
+            def done(r):
+                url, h, preview, full = r
+                t.title, t.artist = full.title or t.title, full.artist or t.artist
+                t.duration, t.cover = (30.0 if preview else full.duration or t.duration), full.cover or t.cover
+                if t is self.current:
+                    self.changed.emit()
+                    self._load_cover(t)
+                self.listChanged.emit()
+                if preview:
+                    self.toast.emit(_("SoundCloud pouští u této skladby jen 30s ukázku."))
+                go((url, h))
+            workers.run(job, done, bad)
+        elif t.kind == "dav":
+            try:
+                go((webdav.local_url(t.path), None))
+            except OSError as e:
+                bad(e)
+        else:
+            go((t.path, None))
+
+    def toggle(self):
+        if self.state == "stopped":
+            self.play()
+        elif self.current and self.current.live and self.state != "paused":
+            self.stop()         # živé vysílání nejde zastavit v čase, po spuštění naskočí aktuální
+        else:
+            self.engine.pause(self.state != "paused")
+
+    def pause(self):
+        if self.state in ("playing", "buffering"):
+            self.toggle()
+
+    def stop(self):
+        self.token += 1
+        self.engine.stop()
+        self._state("stopped")
+
+    def seek(self, sec):
+        t = self.current
+        if t is None or t.live or self.state == "stopped":
+            return
+        paused = self.state == "paused"
+        self.token += 1
+        self.ptoken += 1
+        self._resolve(t, max(0.0, min(sec, max(0, t.duration - 1) if t.duration else sec)), self.token, self.engine.load)
+        if paused:
+            self.engine.pause(True)
+        self.next_track = None
+        if self.dj:
+            QTimer.singleShot(400, self.reprepare)
+
+    def position(self):
+        return self.engine.position()
+
+    def pick_next(self, manual=False):
+        if not self.items:
+            return None
+        rep, i = store.get("repeat"), self.index()
+        if rep == "one" and not manual and i >= 0:
+            return self.current
+        if store.get("shuffle") and len(self.items) > 1:
+            played = {id(t) for t in self.history} | {id(self.current)}
+            left = [t for t in self.items if id(t) not in played]
+            if left:
+                return random.choice(left)
+            if rep == "off" and not manual:
+                return None
+            self.history.clear()
+            return random.choice([t for t in self.items if t is not self.current])
+        if i + 1 < len(self.items):
+            return self.items[i + 1]
+        return self.items[0] if rep == "all" or manual else None
+
+    def next(self):
+        n = self.next_track if self.next_track in self.items else self.pick_next(True)
+        if n:
+            self.play(n)
+
+    def prev(self):
+        if self.current and not self.current.live and self.position() > 4:
+            return self.seek(0)
+        while self.history:
+            t = self.history.pop()
+            if self.index(t) >= 0:
+                cur, self.current = self.current, None
+                self.play(t)
+                return cur
+        i = self.index()
+        if i > 0:
+            self.play(self.items[i - 1])
+        elif self.items:
+            self.play(self.items[0])
+
+    # --- události enginu ---
+    def _state(self, s):
+        if s != self.state:
+            self.state = s
+            self.stateChanged.emit(s)
+            if s == "playing":
+                self.errors = 0
+
+    def _set_current(self, t):
+        self.current, self.next_track = t, None
+        self.ptoken += 1
+        self.live, self.info, self.cover, self.is_loved = ("", ""), {}, None, False
+        self.changed.emit()
+        self._load_cover(t)
+        self._begin_scrobble()
+        if t.kind == "radio" and t.genre.startswith("rb:"):
+            workers.run(lambda: radio.click(t.genre[3:]))
+        if self.dj:
+            QTimer.singleShot(300, self.reprepare)
+
+    def _advanced(self, t):
+        if self.current is not None:
+            if self.current.kind == "file":
+                p = self.current.path
+                workers.run(lambda: library.played(p), pool="serial")
+            self.history.append(self.current)
+        self.token += 1
+        self._set_current(t)
+
+    def _ended(self, t):
+        if t.live:
+            self.toast.emit(_("Spojení se stanicí se přerušilo."))
+            return
+        if t.kind == "file":
+            workers.run(lambda: library.played(t.path), pool="serial")
+        n = self.pick_next()
+        if n and self.current is t:
+            self.play(n)
+
+    def _failed(self, t, msg):
+        self._state("stopped")
+        self.toast.emit(_("Nejde přehrát: {t}").format(t=t.label()) + (f"\n{msg[:160]}" if msg else ""))
+        self.errors += 1
+        n = self.pick_next()
+        if n and n is not t and not t.live and self.errors < 5 and self.index(t) >= 0:
+            QTimer.singleShot(900, lambda: self.current is t and self.state == "stopped" and self.play(n))
+
+    # --- příprava další skladby ---
+    def _want(self, t):
+        if t is self.current and not self.next_track:
+            self.reprepare(force=True)
+
+    def _near_end(self):
+        c = self.current
+        return bool(c and c.duration and c.duration - self.position() < 24)
+
+    def reprepare(self, force=False):
+        """Znovu vybere další skladbu (po změně fronty, pořadí nebo režimu)."""
+        self.ptoken += 1
+        had, self.next_track = self.next_track, None
+        if had:
+            self.engine.prepare(None)
+        c = self.current
+        if c is None or c.live or self.state == "stopped" or not (force or self.dj or self._near_end()):
+            return
+        n = self.pick_next()
+        if n is None or n.live:
+            return
+        self.next_track, tok = n, self.ptoken
+        if self.dj:
+            return self._dj_prepare(c, n, tok)
+        xf = store.get("crossfade")
+        same = c.album and c.album == n.album and n.trackno == c.trackno + 1     # živá alba nechat navazovat
+        plan = Plan("fade", c.duration - xf, xf) if xf and c.duration > xf * 2 + 5 and not same else Plan()
+        self._resolve(n, 0.0, tok, lambda s: self.engine.prepare(s, plan))
+
+    def analyze(self, t, done, fail=None):
+        k = t.path
+        if k in self.dj_info:
+            return done(self.dj_info[k])
+
+        def job():
+            src = None
+            if t.kind == "dav":
+                src = webdav.local_url(t.path)
+            elif t.kind == "sc":
+                src = soundcloud.resolve(t.path)[0]
+            elif t.kind != "file":
+                raise ValueError("live")
+            return autodj.analyze(t, src)
+
+        def ok(d):
+            self.dj_info[k] = d
+            if not t.duration:
+                t.duration = d["dur"]
+            self.analysis.emit(t)
+            done(d)
+        workers.run(job, ok, fail or (lambda e: None), pool="analysis")
+
+    def _dj_prepare(self, a, b, tok, now=False):
+        def both(da, db):
+            if tok != self.ptoken or a is not self.current:
+                return
+            if not da["dur"] or not db["dur"]:
+                return self._resolve(b, 0.0, tok, lambda s: self.engine.prepare(s, Plan("fade", a.duration - 4, 4)))
+            pos = self.position()
+            pl, start = autodj.plan(da, db, self.dj_beats, now=pos + 2.5 if now else None)
+            if pl.out_at < pos + 1 and not now:
+                pl, start = autodj.plan(da, db, self.dj_beats, now=pos + 1.5)
+            self.dj_plan = pl
+            self._resolve(b, start, tok, lambda s: self.engine.prepare(s, pl))
+            self.analysis.emit(b)
+
+        def err(_e):
+            if tok == self.ptoken:
+                self._resolve(b, 0.0, tok, lambda s: self.engine.prepare(s, Plan("fade", max(0, a.duration - 6), 6)))
+        self.analyze(a, lambda da: self.analyze(b, lambda db: both(da, db), err), err)
+
+    def mix_now(self):
+        """Přejde na další skladbu na nejbližším taktu."""
+        if not self.current or self.current.live or self.state != "playing":
+            return self.next()
+        n = self.next_track or self.pick_next(True)
+        if not n:
+            return
+        self.ptoken += 1
+        self.next_track = n
+        self._dj_prepare(self.current, n, self.ptoken, now=True)
+
+    def set_dj(self, on):
+        self.dj = on
+        self.reprepare()
+        if on:
+            for t in self.items[:60]:
+                if t.kind == "file":
+                    self.analyze(t, lambda d: None)
+
+    def dj_sort(self, done=None):
+        """Seřadí frontu podle tempa a tóniny; počká na rozbor všech skladeb."""
+        items = [t for t in self.items if not t.live]
+        left = [len(items)]
+        if not items:
+            return
+
+        def one(_d=None):
+            left[0] -= 1
+            if left[0] == 0:
+                by = {t.uid: t for t in items}
+                o = autodj.order([(t.uid, self.dj_info.get(t.path)) for t in items],
+                                 self.current.uid if self.current else None)
+                self.reorder([by[u] for u, _i in o] + [t for t in self.items if t.live])
+                if done:
+                    done()
+        for t in items:
+            self.analyze(t, one, one)
+
+    # --- rádio a obaly ---
+    def _stream_info(self, t, i):
+        if t is self.current:
+            self.info = i
+            self.changed.emit()
+
+    def _radio_title(self, t, s):
+        # název přijde dřív než zvuk, o tolik, kolik je zrovna v zásobníku
+        def show():
+            if t is not self.current or self.state == "stopped":
+                return
+            self.live = split_title(s)
+            self.changed.emit()
+            self._begin_scrobble()
+        QTimer.singleShot(int(min(10, self.engine.buffered()) * 1000), show)
+
+    def shown(self):
+        """(název, interpret, album) pro displej."""
+        t = self.current
+        if t is None:
+            return "", "", ""
+        if t.live and self.live[1]:
+            return self.live[1], self.live[0], t.title
+        return t.title or t.label(), t.artist, t.album
+
+    def _load_cover(self, t):
+        def job():
+            from .net import fetch
+            if t.kind == "file":
+                return tags.cover(t.path)
+            if t.kind == "dav":
+                return webdav.read_tags(t.path)[1]
+            return fetch(t.cover) if t.cover else None
+
+        def ok(b):
+            if t is self.current and b:
+                self.cover = b
+                self.changed.emit()
+        workers.run(job, ok, pool="images")
+
+    # --- Last.fm ---
+    def _begin_scrobble(self):
+        t = self.current
+        if t is None:
+            return
+        cf = store.get("lastfm")
+        title, artist, album = self.shown()
+        if t.live and not (cf["radio"] and all(self.live)):
+            self.scrob.reset()
+            if not all(self.live):
+                return
+        else:
+            if self.scrob.cur and self.scrob.cur[:2] == (artist, title) and self.scrob.cur[4] == t.live \
+                    and self.scrob.played < 3 + self.position() and self.scrob.cur[3] == t.duration:
+                return
+            self.scrob.begin(artist, title, "" if t.live else album, t.duration, int(time.time()), t.live)
+        if not lastfm.logged() or not (artist and title):
+            return
+        send = cf["scrobble"] and (not t.live or cf["radio"])
+
+        def job():
+            if send:
+                try:
+                    lastfm.now_playing(artist, title, "" if t.live else album, t.duration)
+                except (OSError, lastfm.LastfmError):
+                    pass
+            return lastfm.track_info(artist, title)
+
+        def ok(r):
+            if self.shown()[:2] != (title, artist):
+                return
+            img, self.is_loved, _n = r
+            self.loved.emit(self.is_loved)
+            if img and self.cover is None and not t.cover or img and t.live and all(self.live):
+                from .net import fetch
+
+                def got(b):
+                    if self.shown()[:2] == (title, artist):
+                        self.cover = b
+                        self.changed.emit()
+                workers.run(lambda: fetch(img), got, pool="images")
+        workers.run(job, ok)
+
+    def love(self):
+        title, artist, _a = self.shown()
+        if not lastfm.logged() or not (artist and title):
+            self.toast.emit(_("Pro srdíčka se přihlaste k Last.fm."))
+            return
+        on = not self.is_loved
+        self.is_loved = on
+        self.loved.emit(on)
+        workers.run(lambda: lastfm.love(artist, title, on), None, lambda e: self.toast.emit(f"Last.fm: {e}"))
+
+    def _second(self):
+        now, pos = time.monotonic(), self.position()
+        dt, self._last = now - self._last[0], (now, pos)
+        if self.state == "playing" and store.get("lastfm")["scrobble"] and lastfm.logged():
+            s = self.scrob.tick(min(dt, 2.0))
+            if s:
+                a, t, al, d, ts, chosen = s
+                lastfm.queue(a, t, al, d, ts, chosen)
+                self.flush_scrobbles()
+
+    def flush_scrobbles(self):
+        def err(e):
+            if getattr(e, "code", 0) == 9:
+                self.toast.emit(_("Přihlášení k Last.fm vypršelo, přihlaste se znovu."))
+                self.lastfmChanged.emit()
+        workers.run(lastfm.flush, lambda n: n and self.lastfmChanged.emit(), err, pool="serial")
+
+    # --- nastavení zvuku ---
+    def apply_eq(self):
+        c = store.cfg()
+        self.engine.set_eq(c["eq_on"], c["eq_preamp"], c["eq_bands"])
+
+    def set_volume(self, v):
+        store.put("volume", int(v), False)
+        self.engine.set_volume(v / 100)
+
+    def set_balance(self, v):
+        store.put("balance", int(v), False)
+        self.engine.balance = v / 100
+
+    # --- uložení fronty ---
+    def _qfile(self):
+        return os.path.join(store.data_dir(), "queue.json")
+
+    def save_queue(self):
+        store.put("last_index", self.index(), False)
+        store.put("last_pos", self.position() if self.current and not self.current.live else 0.0, False)
+        store.write_json(self._qfile(), [t.to_dict() for t in self.items])
+        store.save()
+
+    def load_queue(self):
+        d = store.read_json(self._qfile(), [])
+        self.items = [Track.from_dict(x) for x in d if isinstance(x, dict) and x.get("path")] if isinstance(d, list) else []
+        i = store.get("last_index")
+        if 0 <= i < len(self.items):
+            self.current = self.items[i]
+            self._load_cover(self.current)
+        self.listChanged.emit()
+        self.changed.emit()
+
+    def quit(self):
+        self.save_queue()
+        self.engine.quit()
+        workers.shutdown()
+
+
+def collect(paths):
+    """Soubory, složky, playlisty a adresy → seznam skladeb (volat z pracovního vlákna)."""
+    out = []
+    for p in paths:
+        if playlistio.is_url(p):
+            if soundcloud.is_link(p):
+                out += soundcloud.link(p)
+            else:
+                out += playlistio.parse(p)
+        elif os.path.isdir(p):
+            out += [Track(path=f) for f in tags.walk(p)]
+        elif os.path.splitext(p)[1].lower() in playlistio.PL_EXT:
+            out += playlistio.load(p)
+        elif os.path.isfile(p):
+            out.append(Track(path=os.path.abspath(p)))
+    return out

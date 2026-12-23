@@ -1,0 +1,25 @@
+[Desktop Entry]
+Type=Service
+MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/aac;audio/flac;audio/x-flac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/opus;audio/wav;audio/x-wav;audio/vnd.wave;audio/x-ms-wma;audio/x-ape;audio/x-wavpack;audio/x-musepack;audio/x-aiff;audio/x-matroska;audio/x-mpegurl;audio/mpegurl;application/vnd.apple.mpegurl;audio/x-scpls;inode/directory;
+Actions=afPlay;afEnqueue;afTags;
+X-KDE-Submenu=AudioForge
+Icon=audioforge
+X-KDE-Priority=TopLevel
+
+[Desktop Action afPlay]
+Name=Play
+Name[cs]=Přehrát
+Icon=media-playback-start
+Exec=audioforge --play %U
+
+[Desktop Action afEnqueue]
+Name=Add to playlist
+Name[cs]=Přidat do playlistu
+Icon=list-add
+Exec=audioforge --enqueue %U
+
+[Desktop Action afTags]
+Name=Edit tags (ID3)
+Name[cs]=Upravit značky (ID3)
+Icon=document-edit
+Exec=audioforge --tags %U

@@ -1,0 +1,229 @@
+"""Okno od začátku do konce: přehrávání, fronta, Auto DJ, skiny, překlad, volání z příkazové řádky."""
+from common import TMP, tone, run
+import ast
+import glob
+import io
+import os
+import sys
+import time
+import zipfile
+from PyQt6.QtCore import QBuffer, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
+
+ERR = []
+sys.excepthook = lambda t, e, tb: (ERR.append(e), sys.__excepthook__(t, e, tb))
+app = QApplication([])
+app.setQuitOnLastWindowClosed(False)
+from audioforge_app import i18n, net, player, radio, skins, soundcloud, store, tags, theme, ui  # noqa: E402
+
+SAME = {"#", "+ −", "Album", "Auto DJ", "Chillout", "Cloud", "Country", "Ctrl+W", "Dance", "F11", "Folk", "Hip hop",
+        "House", "J", "Jazz", "L", "M", "Metal", "Neon", "Nextcloud / ownCloud", "Oldies", "Playlist", "Pop", "Retro 97",
+        "Rock", "S / R", "Techno", "Text", "Z  X  C  V  B", "← →", "pCloud (USA)"}
+
+
+def offline(*_a, **_k):
+    raise OSError("offline")
+
+
+net.fetch = radio.fetch = radio.fetch_json = offline
+store.cfg().update(tray=False, resume=False)
+i18n.set_language("cs")
+files = [tone("g/01 A - Jedna.mp3", 6), tone("g/02 B - Dva.flac", 6), tone("g/03 C - Tři.ogg", 6)]
+W = ui.MainWindow()
+W.show()
+
+
+def wait(cond, ms=8000):
+    t = time.monotonic()
+    while not cond():
+        app.processEvents()
+        time.sleep(.01)
+        assert time.monotonic() - t < ms / 1000, "vypršel čas"
+
+
+def test_translation():
+    root = os.path.join(os.path.dirname(os.path.abspath(ui.__file__)), "*.py")
+    from audioforge_app import classic, dialogs, dsp, pages, radio_page, settings_page, tracktable, webdav
+    s = set()
+    for f in glob.glob(root):
+        with open(f, encoding="utf-8") as h:
+            tree = ast.parse(h.read())
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "_" and n.args:
+                s |= {c.value for c in ast.walk(n.args[0]) if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+    s |= set(dsp.PRESETS) | set(theme.THEME_NAMES.values()) | {n for n, _u in webdav.PRESETS}
+    s |= set(tracktable.COLS.values()) | set(dialogs.LABELS.values()) | set(dialogs.COLOR_NAMES.values())
+    for lst in (pages.LibraryPage.ORDER, pages.VisPage.NAMES, pages.LastfmPage.PERIODS, radio_page.ORDER,
+                radio_page.GENRES, radio_page.LANGS):
+        s |= {n for _k, n in lst}
+    s |= {x for p in settings_page.KEYS for x in p} | set(classic.ClassicWindow.TIPS.values())
+    assert not s - set(i18n.EN) - SAME, s - set(i18n.EN) - SAME
+    import re
+    for a, b in i18n.EN.items():
+        assert sorted(re.findall(r"\{\w*[^}]*\}", a)) == sorted(re.findall(r"\{\w*[^}]*\}", b)), a
+
+
+def test_play_queue():
+    W.add_paths(files, play=True)
+    wait(lambda: W.pl.state == "playing" and W.pl.position() > .3)
+    assert [t.title for t in W.pl.items] == ["Jedna", "Dva", "Tři"] and W.pl.current is W.pl.items[0]
+    W.pl.seek(4.5)
+    wait(lambda: W.pl.current is W.pl.items[1])         # gapless navázání
+    W.pl.next()
+    assert W.pl.current.title == "Tři"
+    W.pl.prev()
+    assert W.pl.current.title == "Dva"
+    W.pl.toggle()
+    wait(lambda: W.pl.state == "paused")
+    p = W.pl.position()
+    QTest.qWait(300)
+    assert abs(W.pl.position() - p) < .05
+    W.pl.play()
+    wait(lambda: W.pl.state == "playing")
+    store.put("repeat", "one")
+    assert W.pl.pick_next() is W.pl.current
+    store.put("repeat", "off")
+    W.pages["list"].move([0], 3)
+    assert [t.title for t in W.pl.items] == ["Dva", "Tři", "Jedna"]
+    W.pages["list"].sort("title")
+    assert [t.title for t in W.pl.items] == ["Dva", "Jedna", "Tři"]
+
+
+def test_bad_file():
+    n = len(W.pl.items)
+    W.pl.add([tags.Track(path=os.path.join(TMP, "neni.mp3"), title="X", tagged=True)], play=True)
+    wait(lambda: W._toast.isVisible() and "X" in W._toast.text())
+    assert W.pl.state == "stopped" and len(W.pl.items) == n + 1
+    W.pl.remove([W.pl.items[-1]])
+
+
+def test_pages():
+    for k in W.pages:
+        W.go(k)
+        QTest.qWait(80)
+        assert not W.grab().isNull()
+    for m in W.pages["vis"].vis.MODES:
+        W.go("vis")
+        W.pages["vis"].pick(m)
+        QTest.qWait(70)
+    W.go("radio")
+    wait(lambda: len(W.pages["radio"].ls.m.rows) > 15)      # bez sítě vestavěný seznam
+    r = W.pages["radio"].ls.m.rows[0]
+    W.pages["radio"].star(r)
+    assert store.get("radio_fav")[0]["name"] == r["title"]
+    for i in range(3):
+        W.pages["radio"].tab(("fav", "rec", "all")[i])
+        QTest.qWait(50)
+
+
+def test_radio_params():
+    seen = {}
+    real, radio.api = radio.api, lambda path, **p: seen.update(p, path=path) or [
+        {"name": " X ", "url_resolved": "http://a/b", "bitrate": "128", "countrycode": "JP"}, {"name": "bez adresy"}]
+    st, more = radio.search(cc="JP", tag="jazz", min_bitrate=192, order="name")
+    radio.api = real
+    assert seen["countrycode"] == "JP" and seen["reverse"] == "false" and seen["bitrateMin"] == 192 and seen["tag"] == "jazz"
+    assert len(st) == 1 and st[0]["name"] == "X" and not more
+
+
+def test_soundcloud():
+    e = {"title": "Kapela - Píseň", "uploader": "x", "url": "https://soundcloud.com/x/y", "duration": 12.0,
+         "thumbnails": [{"id": "large", "url": "https://i/x.jpg"}]}
+    t = soundcloud.track(e)
+    assert (t.artist, t.title, t.kind, t.cover) == ("Kapela", "Píseň", "sc", "https://i/x.jpg")
+    soundcloud.resolve = lambda page: (files[0], {}, False, t)
+    W.pl.add([player.Track.from_dict(t.to_dict())], play=True)
+    wait(lambda: W.pl.state == "playing" and W.pl.position() > .2)
+    assert W.pl.current.kind == "sc" and W.pl.current.duration == 12
+    W.pl.stop()
+
+
+def test_dj():
+    a, b = (tone(f"dj/{n}.wav", 40, 440) for n in "ab")
+    W.pl.replace([tags.read(a), tags.read(b)])
+    wait(lambda: W.pl.state == "playing")
+    W.pl.set_dj(True)
+    wait(lambda: W.pl.engine.next is not None, 20000)       # tón nemá rytmus, musí to zvládnout i tak
+    W.pl.mix_now()
+    wait(lambda: W.pl.current.path == b, 12000)
+    W.pl.set_dj(False)
+
+
+def test_skins_and_classic():
+    b = io.BytesIO()
+    theme.set_colors(skins.colors("retro"))
+    with zipfile.ZipFile(b, "w") as z:
+        for n, im in skins.base_sheets().items():
+            q = QBuffer()
+            q.open(QBuffer.OpenModeFlag.WriteOnly)
+            im.save(q, "BMP")
+            z.writestr("Slozka/" + n.upper() + ".BMP", bytes(q.data()))
+        z.writestr("Slozka/PLEDIT.TXT", "[Text]\r\nNormal=#00FF00\r\nCurrent=#FFFFFF\r\nNormalBG=#000000\r\nSelectedBG=#0000C6\r\n")
+        z.writestr("Slozka/REGION.TXT", "[Normal]\nNumPoints=4\nPointList=0,0 275,0 275,116 0,116\n")
+    p = os.path.join(TMP, "Můj skin.wsz")
+    with open(p, "wb") as f:
+        f.write(b.getvalue())
+    sid = skins.install(p)
+    for s in [x[0] for x in skins.names()]:
+        W.set_skin(s)
+    W.set_skin(sid)
+    assert theme.T["lcd_fg"] == "#00ff00"
+    bad = os.path.join(TMP, "bad.wsz")
+    with open(bad, "wb") as f:
+        f.write(b"nic")
+    try:
+        skins.install(bad)
+        raise SystemExit("vadný skin měl být odmítnut")
+    except zipfile.BadZipFile:
+        pass
+    store.put("classic_eq", True)
+    W.to_classic()
+    c, k = W.classic, W.classic.scale()
+    QTest.qWait(100)
+    assert c.isVisible() and not W.isVisible()
+
+    def click(name):
+        QTest.mouseClick(c, Qt.MouseButton.LeftButton, pos=c.zones()[name].center() * k)
+    click("shuffle")
+    assert store.get("shuffle") is True
+    click("shuffle")
+    click("eqon")
+    assert store.get("eq_on") is True
+    QTest.mouseClick(c, Qt.MouseButton.LeftButton, pos=c.zones()["eq1"].topLeft() * k + c.rect().topLeft())
+    assert store.get("eq_bands")[0] == 12
+    click("play")
+    wait(lambda: W.pl.state == "playing")
+    click("stop")
+    assert W.pl.state == "stopped"
+    c.step(.05)
+    assert not c.grab().isNull()
+    click("logo")
+    assert W.isVisible() and not c.isVisible()
+    skins.remove(sid)
+    W.set_skin("dark")
+
+
+def test_command_line():
+    W.command("enqueue", [files[1]])
+    W.command("enqueue", [files[0]])
+    n = len(W.pl.items)
+    wait(lambda: len(W.pl.items) == n + 2)
+    assert [t.path for t in W.pl.items[-2:]] == [files[0], files[1]]      # Průzkumník posílá soubory po jednom
+
+
+def test_save_restore():
+    W.pl.save_queue()
+    n, cur = len(W.pl.items), W.pl.index()
+    W.pl.items, W.pl.current = [], None
+    W.pl.load_queue()
+    assert len(W.pl.items) == n and W.pl.index() == cur
+
+
+run(globals())
+W.pl.stop()
+W.quit_app()
+app.processEvents()
+assert not ERR, ERR
+print("hotovo")
+os._exit(0)

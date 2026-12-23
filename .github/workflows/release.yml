@@ -1,0 +1,166 @@
+name: Release
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["README.md", "README.cs.md", "CHANGELOG.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      name: ${{ steps.v.outputs.name }}
+      pre: ${{ steps.v.outputs.pre }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import sys
+          sys.path.insert(0, ".")
+          from audioforge_app.config import VERSION as v, CHANNEL as c
+          print(f"tag=v{v}{'-' + c if c else ''}")
+          print(f"name=AudioForge {v} {c}".rstrip())
+          print(f"pre={'true' if c else 'false'}")
+          PY
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ffmpeg libegl1 libpulse0 libxkbcommon0 libdbus-1-3 fonts-noto-core
+          pip install PyQt6 numpy mutagen
+      - name: Testy
+        run: |
+          set -e
+          for t in tests/test_*.py; do echo "== $t"; timeout 300 python "$t"; done
+
+  deb:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash build.sh
+      - name: Zkouška nainstalovaného balíčku
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ./dist/*.deb
+          timeout 120 /usr/bin/audioforge --selftest
+        env: { AUDIOFORGE_SELFTEST_LOG: /dev/stdout, PATH: "/usr/bin:/bin" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+
+  rpm:
+    needs: test
+    runs-on: ubuntu-latest
+    container: fedora:44
+    steps:
+      - run: dnf install -y rpm-build python3 tar gzip findutils
+      - uses: actions/checkout@v4
+      - run: bash build.sh
+      - name: Zkouška nainstalovaného balíčku
+        run: |
+          dnf install -y ./dist/*.rpm
+          timeout 120 audioforge --selftest
+        env: { AUDIOFORGE_SELFTEST_LOG: /dev/stdout }
+      - uses: actions/upload-artifact@v4
+        with: { name: rpm, path: "dist/*.rpm" }
+
+  arch:
+    needs: test
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm base-devel python git
+      - uses: actions/checkout@v4
+      - run: |
+          useradd -m builder
+          chown -R builder .
+          su builder -c "bash build.sh"
+      - name: Zkouška nainstalovaného balíčku
+        run: |
+          pacman -U --noconfirm dist/*.pkg.tar.zst
+          timeout 120 audioforge --selftest
+        env: { AUDIOFORGE_SELFTEST_LOG: /dev/stdout }
+      - uses: actions/upload-artifact@v4
+        with: { name: arch, path: "dist/*.pkg.tar.zst" }
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install PyQt6 pyinstaller numpy mutagen yt-dlp keyring imageio-ffmpeg
+      - name: Testy
+        shell: bash
+        env: { PYTHONUTF8: "1" }
+        run: |
+          set -e
+          for t in tests/test_*.py; do echo "== $t"; timeout 300 python "$t"; done
+      - name: NSIS
+        shell: pwsh
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+      - shell: cmd
+        run: build.bat
+      - name: Zkouška sestaveného programu a instalátoru
+        shell: pwsh
+        env: { AUDIOFORGE_SELFTEST_LOG: "selftest.log" }
+        run: |
+          $s = Start-Process (Get-Item dist\*-setup.exe).FullName -ArgumentList "/S" -Wait -PassThru
+          if ($s.ExitCode) { throw "instalator: $($s.ExitCode)" }
+          $p = Start-Process "$env:ProgramFiles\AudioForge\AudioForge.exe" -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "program neskoncil" }
+          Get-Content selftest.log -ErrorAction SilentlyContinue
+          if ($p.ExitCode) { throw "selftest: $($p.ExitCode)" }
+          $m = Get-ItemProperty "Registry::HKEY_LOCAL_MACHINE\Software\Classes\SystemFileAssociations\.mp3\shell\AudioForge\shell\1play\command"
+          Write-Host $m."(default)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/*.exe
+            dist/*.zip
+
+  # Vydání vznikne jen z tagu nebo ručním spuštěním.
+  release:
+    needs: [test, deb, rpm, arch, windows]
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - run: ls -la out
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.test.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ needs.test.outputs.name }}
+          prerelease: ${{ needs.test.outputs.pre == 'true' }}
+          files: out/*
+          overwrite_files: true
+          body: |
+            První beta AudioForge, přehrávače hudby a internetových rádií pro Linux a Windows.
+
+            - **Fedora:** `sudo dnf install ./audioforge-*.rpm`
+            - **Debian, Ubuntu, Kubuntu:** `sudo apt install ./audioforge_*.deb`
+            - **Arch, Manjaro:** `sudo pacman -U audioforge-*.pkg.tar.zst`
+            - **Windows 10/11:** `AudioForge-*-setup.exe`, nebo portable zip
+
+            Seznam funkcí je v [README](https://github.com/krovak1/audioforge/blob/main/README.cs.md).
