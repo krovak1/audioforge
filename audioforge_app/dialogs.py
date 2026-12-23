@@ -213,6 +213,8 @@ class IdentifyDialog(QDialog):
         if self.err in ("key", "user"):
             s = _("AcoustID nepřijal klíč, hledám podle názvu souboru.") if self.err == "key" else \
                 _("AcoustID chce i váš osobní klíč, hledám podle názvu souboru.")
+        elif self.err == "fingerprint":
+            s = _("Otisk zvuku nejde vytvořit, chybí program fpcalc (balíček Chromaprint).")
         elif self.err:
             s = self.err
         elif identify.by_sound():

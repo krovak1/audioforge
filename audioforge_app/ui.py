@@ -799,6 +799,7 @@ def run_selftest(app, w):
     """Ověří nainstalovaný balíček: moduly, ffmpeg a skutečné přehrání tónu. Návratový kód 0 = v pořádku."""
     import subprocess
     import tempfile
+    from . import identify
     from .streams import NOWIN, ffmpeg
     bad = []
     sys.excepthook = lambda t, e, _tb: bad.append(f"{t.__name__}: {e}")
@@ -814,14 +815,26 @@ def run_selftest(app, w):
         w.go(k)
     w.pl.play(tags.read(f))
 
+    end = time.monotonic() + 15         # první spuštění po instalaci bývá pomalé
+    sound = "umí"
+    try:
+        identify.fingerprint(f)
+    except Exception:  # noqa: BLE001
+        sound = "neumí"
+        if os.name == "nt":             # tady je fpcalc součástí balíčku
+            bad.append("otisk zvuku nejde vytvořit")
+
     def check():
-        if w.pl.state != "playing" or w.pl.position() < .3:
+        if not (w.pl.state == "playing" and w.pl.position() >= .3):
+            if time.monotonic() < end and w.pl.state == "playing":
+                QTimer.singleShot(200, check)
+                return
             bad.append(f"nehraje: {w.pl.state} {w.pl.position():.2f}")
         w.quit_app()
-    QTimer.singleShot(3500, check)
+    QTimer.singleShot(1500, check)
     app.exec()
     with open(os.environ.get("AUDIOFORGE_SELFTEST_LOG", os.devnull), "w", encoding="utf-8") as h:
-        h.write("\n".join(bad) + f"\nyt-dlp {soundcloud.version() or 'chybí'}\n")
+        h.write("\n".join(bad) + f"\nyt-dlp {soundcloud.version() or 'chybí'}\notisk zvuku: {sound}\n")
     if bad and sys.stderr:
         print("\n".join(bad), file=sys.stderr)
     return 3 if bad else 0

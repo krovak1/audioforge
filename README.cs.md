@@ -60,7 +60,7 @@ Používá modul [yt-dlp](https://github.com/yt-dlp/yt-dlp). Když SoundCloud n�
 
 `./build.sh` (Linux) nebo `build.bat` (Windows). `./nahraj na git.sh release` nahraje kód a GitHub Actions sestaví všechny balíčky.
 
-Nahrávky z rádií si dělejte jen pro vlastní potřebu. Licence GPL-3.0-or-later.
+Nahrávky z rádií si dělejte jen pro vlastní potřebu. Licence GPL-3.0-or-later. Verze pro Windows obsahuje [fpcalc](https://acoustid.org/chromaprint) (LGPL) a ffmpeg.
 
 ## Rozpoznávání podle zvuku
 

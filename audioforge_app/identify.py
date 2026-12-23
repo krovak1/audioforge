@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -88,14 +89,20 @@ def _message(e):
     return f"HTTP {e.code}"
 
 
+def fpcalc():
+    """Přibalený (Windows) nebo systémový fpcalc."""
+    p = os.path.join(getattr(sys, "_MEIPASS", ""), "fpcalc.exe")
+    return p if getattr(sys, "_MEIPASS", None) and os.path.isfile(p) else shutil.which("fpcalc")
+
+
 def fingerprint(path):
     """(délka v s, otisk prvních dvou minut)"""
     dur = tags.read(path).duration
     r = subprocess.run([ffmpeg(), "-nostdin", "-v", "error", "-i", path, "-map", "0:a:0", "-t", "120", "-ac", "2", "-ar", "44100",
                         "-f", "chromaprint", "-fp_format", "base64", "pipe:1"], capture_output=True, timeout=120, **NOWIN)
     fp = r.stdout.decode("ascii", "ignore").strip()
-    if (r.returncode or not fp) and shutil.which("fpcalc"):       # ffmpeg bez podpory otisků
-        r = subprocess.run(["fpcalc", "-json", path], capture_output=True, timeout=120, **NOWIN)
+    if (r.returncode or not fp) and fpcalc():       # ffmpeg bez podpory otisků
+        r = subprocess.run([fpcalc(), "-json", path], capture_output=True, timeout=120, **NOWIN)
         try:
             d = json.loads(r.stdout)
             fp, dur = d["fingerprint"], dur or d["duration"]

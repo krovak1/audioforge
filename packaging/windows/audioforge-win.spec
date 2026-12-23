@@ -2,6 +2,7 @@
 import os
 import re
 import shutil
+import sys
 
 import imageio_ffmpeg
 from PyInstaller.utils.hooks import collect_submodules
@@ -16,6 +17,9 @@ ICON = os.path.join(SPECPATH, "audioforge.ico")
 os.makedirs(workpath, exist_ok=True)
 FF = os.path.join(workpath, "ffmpeg.exe")
 shutil.copyfile(imageio_ffmpeg.get_ffmpeg_exe(), FF)
+sys.path.insert(0, SPECPATH)
+from get_fpcalc import get  # noqa: E402
+FP = get(workpath)
 
 info = VSVersionInfo(ffi=FixedFileInfo(filevers=NUM, prodvers=NUM), kids=[
     StringFileInfo([StringTable("040504B0", [StringStruct(k, v) for k, v in (
@@ -24,7 +28,7 @@ info = VSVersionInfo(ffi=FixedFileInfo(filevers=NUM, prodvers=NUM), kids=[
         ("ProductVersion", VER))])]), VarFileInfo([VarStruct("Translation", [0x0405, 1200])])])
 
 a = Analysis([os.path.join(ROOT, "audioforge.py")], pathex=[ROOT],
-             binaries=[(FF, ".")], datas=[(os.path.join(ROOT, "audioforge_app", "audioforge.svg"), "audioforge_app")],
+             binaries=[(FF, "."), (FP, ".")], datas=[(os.path.join(ROOT, "audioforge_app", "audioforge.svg"), "audioforge_app")],
              hiddenimports=collect_submodules("keyring.backends") + ["win32timezone"] + collect_submodules("winrt"),
              excludes=["tkinter", "unittest", "pydoc", "test", "imageio_ffmpeg", "PyQt6.QtQml", "PyQt6.QtQuick", "PyQt6.QtPdf"])
 a.binaries = [b for b in a.binaries if os.path.basename(b[0]).lower() != "opengl32sw.dll"]

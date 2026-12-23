@@ -48,6 +48,8 @@ jobs:
       - name: Testy
         run: |
           set -e
+          python packaging/windows/get_fpcalc.py tools
+          export PATH="$PWD/tools:$PATH"
           for t in tests/test_*.py; do echo "== $t"; timeout 300 python "$t"; done
 
   deb:
