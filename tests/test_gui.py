@@ -496,7 +496,7 @@ def test_home():
         k = h.it["key"]
         for _i in range(25):
             h.b[1].click()
-        for _i in range(5):
+        for _i in range(60):
             old = h.it["key"]
             h.b[1].click()
             assert h.it["key"] != old, k

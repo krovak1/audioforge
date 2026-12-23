@@ -588,6 +588,7 @@ class HomePage(Page):
         paths = {r.path for r in d["rows"]}
         for h, new in ((self.album, self.new_album), (self.playlist, self.new_playlist)):
             if h.it is None or not any(r.path in paths for r in h.it["rows"]):
+                h.set(None)
                 new()
         pos = self.sc.verticalScrollBar().value()
         side = {s.sid: s.tiles.horizontalScrollBar().value() for s in self.shelves}
@@ -612,23 +613,18 @@ class HomePage(Page):
                 s.tiles.horizontalScrollBar().setValue(side.get(s.sid, 0))
         QTimer.singleShot(0, restore)
 
-    def _other(self, old, make):
-        """Něco jiného než teď (když je z čeho vybírat)."""
-        it = None
-        for _i in range(8):
-            it = make()
-            if it is None or old is None or it["key"] != old["key"]:
-                break
-        return it
+    @staticmethod
+    def _key(hero):
+        return hero.it["key"] if hero.it else None
 
     def new_album(self):
-        if self.data:
-            self.album.set(self._other(self.album.it, lambda: home.random_album(self.data["albums"], random)))
+        if self.data:       # když není z čeho vybrat jiné, zůstane, co je
+            self.album.set(home.random_album(self.data["albums"], random, self._key(self.album)) or self.album.it)
 
     def new_playlist(self):
         if self.data:
-            self.playlist.set(self._other(self.playlist.it, lambda: home.random_playlist(
-                self.data["rows"], self.data["lists"], random, _("Od všeho něco"))))
+            self.playlist.set(home.random_playlist(self.data["rows"], self.data["lists"], random, _("Od všeho něco"),
+                                                   self._key(self.playlist)) or self.playlist.it)
 
     # --- co jde s výběrem dělat ---
     def tracks(self, it):

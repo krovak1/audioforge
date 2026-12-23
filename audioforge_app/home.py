@@ -209,12 +209,14 @@ def saved(rows, folder):
     return out
 
 
-def random_playlist(rows, lists, rng, anything):
-    """Uložený playlist, nebo namátkou složený z jednoho žánru, desetiletí či ze všeho."""
+def random_playlist(rows, lists, rng, anything, avoid=None):
+    """Uložený playlist, nebo namátkou složený z jednoho žánru, desetiletí či ze všeho. avoid: co je vidět teď."""
     pool = songs(rows)
+    lists = [x for x in lists if x["key"] != avoid]
     g = [(n, rs) for _k, (n, rs) in sorted(genres(pool).items()) if variety(rs) >= MIN_MIX]
     d = [(decade_name(k), rs) for k, rs in sorted(decades(pool).items()) if variety(rs) >= MIN_MIX]
-    kinds = ([lists] * 2 if lists else []) + ([g] * 2 if g else []) + ([d] if d else []) + ([[(anything, pool)]] if pool else [])
+    g, d, rest = ([t for t in x if "random:" + t[0] != avoid] for x in (g, d, [(anything, pool)] if pool else []))
+    kinds = [lists] * min(2, len(lists)) + [g] * min(2, len(g)) + [x for x in (d, rest) if x]
     if not kinds:
         return None
     k = rng.choice(kinds)
@@ -225,7 +227,8 @@ def random_playlist(rows, lists, rng, anything):
     return item("mix", "random:" + name, name, ", ".join(names(m)), m, mosaic(m))
 
 
-def random_album(als, rng):
+def random_album(als, rng, avoid=None):
+    als = [a for a in als if a["key"] != avoid]
     big = [a for a in als if len(a["rows"]) >= 4] or als
     return rng.choice(big) if big else None
 
