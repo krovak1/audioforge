@@ -17,7 +17,7 @@ app = QApplication([])
 app.setQuitOnLastWindowClosed(False)
 from audioforge_app import i18n, net, player, radio, skins, soundcloud, store, tags, theme, ui  # noqa: E402
 
-SAME = {"T", "#", "+ −", "Album", "Auto DJ", "Chillout", "Cloud", "Country", "Ctrl+W", "Dance", "F11", "Folk", "Hip hop",
+SAME = {"AcoustID…", "MusicBrainz…", "T", "#", "+ −", "Album", "Auto DJ", "Chillout", "Cloud", "Country", "Ctrl+W", "Dance", "F11", "Folk", "Hip hop",
         "House", "J", "Jazz", "L", "M", "Metal", "Neon", "Nextcloud / ownCloud", "Oldies", "Playlist", "Pop", "Retro 97",
         "Rock", "S / R", "Q W E / I O P", "BPM", "Techno", "Text", "Z  X  C  V  B", "← →", "pCloud (USA)", "Crossfader", "Flanger", "{n} s"}
 
@@ -57,7 +57,7 @@ def test_translation():
     for lst in ([(k, n) for k, n in pages.DjPage.STYLES], pages.LibraryPage.ORDER, pages.VisPage.NAMES, pages.LastfmPage.PERIODS, radio_page.ORDER,
                 radio_page.GENRES, radio_page.LANGS):
         s |= {n for _k, n in lst}
-    s |= set(dialogs.IdentifyDialog.COLS) - {""}
+    s |= set(dialogs.IdentifyDialog.STAGES.values()) | set(dialogs.IdentifyDialog.COLS) - {""}
     s |= {x for p in settings_page.KEYS for x in p} | set(classic.ClassicWindow.TIPS.values())
     assert not s - set(i18n.EN) - SAME, s - set(i18n.EN) - SAME
     import re
@@ -436,7 +436,8 @@ def test_identify_dialog():
     a, b = tone("id/x1.mp3", 3), tone("id/x2.mp3", 3)
     old = identify.identify
 
-    def fake(path, t=None):
+    def fake(path, t=None, step=None):
+        step("acoustid")
         if path == b:
             raise identify.IdentifyError("user")
         return {"title": "Název", "artist": "Interpret", "album": "Deska", "albumartist": "Interpret", "year": "1999", "trackno": 2,
@@ -445,7 +446,12 @@ def test_identify_dialog():
     try:
         d = dialogs.IdentifyDialog(W, [tags.read(a), tags.read(b)])
         d.show()
+        # dlouhá práce ve frontě Last.fm nesmí rozpoznávání zdržet
+        from audioforge_app import workers
+        workers.run(lambda: time.sleep(3), pool="serial")
+        t0 = time.monotonic()
         wait(lambda: d.ok.isEnabled())
+        assert time.monotonic() - t0 < 2 and d.t.item(1, 6).text() == "chyba"
         assert d.t.item(0, 0).checkState() == Qt.CheckState.Checked and d.t.item(1, 0).checkState() == Qt.CheckState.Unchecked
         assert "osobní klíč" in d.info.text() and tags.read(a).bare         # bez potvrzení se nic nezapíše
         d.t.item(0, 3).setText("Opravený název")

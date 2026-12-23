@@ -293,6 +293,8 @@ def test_identify():
                 q = urllib.parse.parse_qs(u.query)["query"][0]
                 r = {"id": R1, "score": 100, "title": "Jasná zpráva", "length": 20000, "artist-credit": [{"name": "Olympic"}],
                      "releases": [{**rels[1], "media": [{"position": 1, "track": [{"id": "t", "number": "3", "title": "Jasná zpráva"}]}]}]}
+                if "recording:(" in q:
+                    return self.out({"recordings": [{**r, "title": "Něco jiného"}, r] if "olympic" in q else []})
                 return self.out({"recordings": [r] if "Jasn" in q and "Olympic" in q else []})
             assert R1 in u.path
             return self.out({"id": R1, "title": "Jasná zpráva", "length": 20000, "artist-credit": [{"name": "Olympic", "joinphrase": " & "}, {"name": "Host"}],
@@ -307,6 +309,8 @@ def test_identify():
     r = identify.identify(p)
     assert (r["title"], r["artist"], r["album"], r["year"], r["trackno"], r["how"]) == \
         ("Jasná zpráva", "Olympic", "Prázdniny na Zemi", "1980", 3, "name") and r["score"] > .9, r
+    r = identify.identify(tone("id/Olympic  Jasna zprava.mp3", 20))         # bez pomlčky
+    assert (r["artist"], r["title"]) == ("Olympic", "Jasná zpráva") and r["score"] > .9, r
     assert identify.identify(tone("id/Track 07.mp3", 5)) is None           # nic neříkající název se nehádá
     # s klíčem: podle zvuku
     config.ACOUSTID_KEY = "app"

@@ -48,7 +48,7 @@ def run(fn, done=None, fail=None, pool="main"):
     p = _pools.get(pool)
     if p is None:
         p = _pools[pool] = QThreadPool()
-        p.setMaxThreadCount(1 if pool == "serial" else 4)
+        p.setMaxThreadCount(4 if pool == "main" else 1)
     s, r = _Sig(), _Relay(done, fail)
     r.sig = s
     _alive.add(r)

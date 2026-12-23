@@ -375,7 +375,7 @@ class LibraryPage(Page):
                 self.app.tags_changed(ok)
                 self.app.toast(_("Rozpoznáno a doplněno skladeb: {n}").format(n=len(ok)))
         if ts:
-            workers.run(job, done, pool="serial")
+            workers.run(job, done, pool="identify-auto")
 
     def scan(self, quiet=False):
         if self.busy or not store.get("library"):

@@ -3,7 +3,7 @@ import os
 import urllib.parse
 import webbrowser
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
                              QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
@@ -149,13 +149,15 @@ class IdentifyDialog(QDialog):
     """Rozpozná skladby a nabídne značky k potvrzení. Do souborů zapíše až po kliknutí."""
     COLS = ("", "Soubor", "Interpret", "Název", "Album", "Rok", "Shoda")
     KEYS = (None, None, "artist", "title", "album", "year", None)
+    STAGES = {"wait": "čeká", "print": "otisk…", "acoustid": "AcoustID…", "mb": "MusicBrainz…", "name": "podle názvu…"}
+    stage = pyqtSignal(object, int, str)
 
     def __init__(self, parent, tracks):
         super().__init__(parent)
         self.setWindowTitle(_("Rozpoznat hudbu"))
         self.resize(940, 560)
         self.tracks, self.res, self.done_paths = tracks, [None] * len(tracks), []
-        self.stop, self.n, self.err = False, 0, ""
+        self.stop, self.n, self.err, self.filling = False, 0, "", False
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
         v.setSpacing(10)
@@ -179,16 +181,17 @@ class IdentifyDialog(QDialog):
         hh = t.horizontalHeader()
         for i in range(1, 5):
             hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Stretch)
-        for i, w in ((0, 34), (5, 60), (6, 100)):
+        for i, w in ((0, 34), (5, 60), (6, 124)):
             t.setColumnWidth(i, w)
         for r, x in enumerate(tracks):
             for c in range(len(self.COLS)):
                 it = QTableWidgetItem(os.path.basename(x.path) if c == 1 else "")
-                it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-                            | (Qt.ItemFlag.ItemIsEditable if self.KEYS[c] else Qt.ItemFlag(0)))
+                it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)      # psát jde až po hledání
                 t.setItem(r, c, it)
             t.item(r, 1).setToolTip(x.path)
         v.addWidget(t, 1)
+        self.stage.connect(self.show_stage)
+        t.itemChanged.connect(self.edited)
         self.cov = QCheckBox(_("Doplnit i obal alba"))
         self.cov.setChecked(store.get("acoustid")["cover"])
         self.over = QCheckBox(_("Přepsat i značky, které už v souboru jsou"))
@@ -206,6 +209,8 @@ class IdentifyDialog(QDialog):
         self.bar.setValue(0)
         self.bar.show()
         self.ok.setEnabled(False)
+        for i in range(len(self.tracks)):
+            self.show_stage(self.gen, i, "wait")
         self._next(0, self.gen)
         self.state()
 
@@ -218,10 +223,22 @@ class IdentifyDialog(QDialog):
         elif self.err:
             s = self.err
         elif identify.by_sound():
-            s = _("Poznávám podle zvuku, zkontrolujte návrhy a zapište je.")
+            s = _("Poznávám podle zvuku…") if self.n < len(self.tracks) else \
+                _("Hotovo. Zaškrtněte, co sedí, a klikněte na Zapsat vybrané. Údaje jdou dvojklikem upravit.")
         else:
             s = _("Hledám podle názvu souboru. Přesnější je rozpoznání podle zvuku, potřebuje klíč zdarma.")
         self.info.setText(s + (f"  {self.n}/{len(self.tracks)}" if self.n < len(self.tracks) else ""))
+
+    def show_stage(self, gen, i, s):
+        if gen is self.gen and not self.stop:
+            c = self.t.item(i, 6)
+            c.setText(_(self.STAGES[s]))
+            c.setForeground(QColor(T["muted"]))
+
+    def edited(self, it):
+        """Co si uživatel napíše sám, chce nejspíš i zapsat."""
+        if not self.filling and self.KEYS[it.column()] and it.text().strip():
+            self.t.item(it.row(), 0).setCheckState(Qt.CheckState.Checked)
 
     def _next(self, i, gen):
         """Po jedné: databáze povolují jeden dotaz za vteřinu."""
@@ -241,9 +258,15 @@ class IdentifyDialog(QDialog):
         def fail(e):
             if gen is self.gen and not self.stop:
                 self.err = str(e)
-                self.show_row(i, None)
+                self.show_row(i, None, self.err)
                 self._step(i, gen)
-        workers.run(lambda: identify.identify(t.path, tags.read(t.path)), done, fail, pool="serial")
+
+        def step(s):
+            try:
+                self.stage.emit(gen, i, s)
+            except RuntimeError:        # okno se mezitím zavřelo
+                pass
+        workers.run(lambda: identify.identify(t.path, tags.read(t.path), step=step), done, fail, pool="identify")
         return None
 
     def _step(self, i, gen):
@@ -252,18 +275,23 @@ class IdentifyDialog(QDialog):
         self.state()
         self._next(i + 1, gen)
 
-    def show_row(self, i, r):
+    def show_row(self, i, r, err=""):
         self.res[i] = r
+        self.filling = True
         c = self.t.item(i, 0)
         c.setFlags(c.flags() | Qt.ItemFlag.ItemIsUserCheckable)
         c.setCheckState(Qt.CheckState.Checked if r and r["score"] >= identify.AUTO else Qt.CheckState.Unchecked)
         for k, col in (("artist", 2), ("title", 3), ("album", 4), ("year", 5)):
-            self.t.item(i, col).setText(str(r[k]) if r else "")
+            it = self.t.item(i, col)
+            it.setText(str(r[k]) if r else "")
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
         s = self.t.item(i, 6)
-        s.setText(f"{r['score'] * 100:.0f} %" if r else _("nenalezeno"))
+        s.setText(f"{r['score'] * 100:.0f} %" if r else _("chyba") if err else _("nenalezeno"))
+        s.setToolTip(err)
         s.setForeground(QColor(T["muted"] if not r else T["ok"] if r["score"] >= identify.AUTO else T["warn"]))
         if r:
             s.setToolTip(_("Podle zvuku") if r["how"] == "sound" else _("Podle názvu souboru"))
+        self.filling = False
 
     def write(self):
         jobs = []

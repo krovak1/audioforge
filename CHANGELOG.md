@@ -1,5 +1,10 @@
 # Změny
 
+## 1.0.2 – 23. 12. 2026
+
+- **Rozpoznávání hudby** má vlastní frontu, takže ho nezdrží jiná práce na pozadí. U každé skladby je vidět, co se právě děje, případně chyba.
+- Názvy souborů bez pomlčky („Interpret Název“) se hledají podle jednotlivých slov.
+
 ## 1.0.1 – 23. 12. 2026
 
 - **Texty** začínají nahoře a posouvají se samy až do konce, i když text nemá časování (poloha se odhadne podle délky skladby).

@@ -58,11 +58,11 @@ def by_sound():
     return bool(keys()[0])
 
 
-def _fetch(req, limit, tries=3):
+def _fetch(req, limit, tries=2):
     for i in range(tries):
         limit.wait()
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with urllib.request.urlopen(req, timeout=12) as r:
                 b = r.read(8_000_000)
                 return gzip.decompress(b) if r.headers.get("Content-Encoding") == "gzip" else b
         except urllib.error.HTTPError as e:
@@ -194,6 +194,24 @@ def _esc(s):
     return re.sub(r'([+\-&|!(){}\[\]^"~*?:\\/])', r"\\\1", s)
 
 
+def _by_words(t):
+    """„Interpret Název“ bez pomlčky: slova se hledají v interpretovi i v názvu."""
+    text = JUNK.sub("", t.title).strip()
+    ws = [w for w in re.findall(r"\w+", text) if w.lower() not in ("feat", "ft", "vs", "and", "or", "not")][:10]
+    if len(ws) < 2:
+        return None
+    q = " ".join(w.lower() for w in ws)
+    best = None
+    for r in _mbget("recording", query=f"recording:({q}) AND artist:({q})", limit=25).get("recordings") or []:
+        a, n = _credit(r.get("artist-credit")), r.get("title", "")
+        s = max(_alike(text, f"{a} {n}"), _alike(text, f"{n} {a}"))
+        gap = abs(r["length"] / 1000 - t.duration) if r.get("length") and t.duration else 8
+        s -= min(.45, max(0, gap - 3) / 40)
+        if best is None or s > best[0] + 1e-9:
+            best = (s, r)
+    return best if best and best[0] > .6 else None
+
+
 def by_name(t):
     """Hledání podle názvu souboru (nebo neúplných značek) a délky."""
     title, artist = JUNK.sub("", t.title).strip(), JUNK.sub("", t.artist).strip()
@@ -214,18 +232,23 @@ def by_name(t):
         s -= min(.45, max(0, gap - 3) / 40)
         if best is None or s > best[0] + 1e-9:
             best = (s, r)
+    if not artist and (best is None or best[0] < .6):
+        best = _by_words(t) or best
     return _result(best[1], best[0], "name") if best and best[0] > .45 else None
 
 
-def identify(path, t=None):
+def identify(path, t=None, step=lambda s: None):
     """Návrh značek, nebo None. Klíče: title, artist, album, albumartist, year, trackno, genre, rg, score, how."""
     t = t or tags.read(path)
     err = None
     if by_sound():
         try:
+            step("print")
             dur, fp = fingerprint(path)
+            step("acoustid")
             hits = lookup(dur, fp)
             if hits:
+                step("mb")
                 top = [h for h in hits if h[0] > hits[0][0] - .02]
                 h = max(top, key=lambda h: _alike(t.title, h[2]) + _alike(t.artist, h[3]))   # stejně dobré: rozhodne název
                 rec = _mbget("recording/" + h[1], inc="artist-credits+releases+release-groups+media+genres")
@@ -235,6 +258,7 @@ def identify(path, t=None):
                         "rg": "", "score": round(h[0], 2), "how": "sound"}
         except IdentifyError as e:
             err = e
+    step("name")
     r = by_name(t)
     if r is None and err is not None:
         raise err
