@@ -261,16 +261,17 @@ def test_share():
     assert ren == {"X": "X (PC)"} and w == {"X": [c, d]} and st["x (pc)"].songs == [a]
 
     # celé kolo přes server
+    S = os.path.abspath(os.path.join(os.sep, "s"))
     root = os.path.join(TMP, "dav3")
     os.makedirs(root, exist_ok=True)
     port, _seen = make_dav(root)
     acc = webdav.add_account("x", f"http://127.0.0.1:{port}/dav", "u", "h€slo")
     db = library.connect()
     for n in range(40):
-        db.execute("INSERT INTO tracks(path,title,artist,album,duration,genre,mtime) VALUES(?,?,?,?,200,'Rock',1)", (f"/s/{n}.mp3", f"Píseň - {n}", f"Kapela {n // 2}", f"Deska {n}"))
+        db.execute("INSERT INTO tracks(path,title,artist,album,duration,genre,mtime) VALUES(?,?,?,?,200,'Rock',1)", (os.path.join(S, f"{n}.mp3"), f"Píseň - {n}", f"Kapela {n // 2}", f"Deska {n}"))
     db.commit()
     db.close()
-    rows = [r for r in home.load() if r.path.startswith("/s/")]
+    rows = [r for r in home.load() if r.path.startswith(S)]
     tp = os.path.join(root, "AudioForge")
     os.makedirs(tp)
     today = datetime.date.today().isoformat()
@@ -286,7 +287,7 @@ def test_share():
     assert history.sync()[0] and history.lists_changed
     assert [m["sub"].split(" · ")[1] for m in home.daily(home.load())] == ["Telefon"]                   # mixy z telefonu, složil je první
     got = playlistio.load(os.path.join(tracktable.playlist_dir(), "Do_auta.m3u8"))
-    assert [t.path for t in got] == ["/s/1.mp3", "/s/2.mp3"], got
+    assert [t.path for t in got] == [os.path.join(S, "1.mp3"), os.path.join(S, "2.mp3")], got
     mine = json.load(open(os.path.join(tp, f"playlisty-{history.device()}.json"), encoding="utf-8"))["lists"]
     assert mine["domaci"]["songs"][0][:2] == ["Kapela 0", "Píseň - 0"] and len(mine["do/auta"]["songs"]) == 3
     history.lists_changed = False
@@ -304,7 +305,7 @@ def test_share():
     assert share.pull_queue() is None
     put("fronta", ts=now + 1, playing=False, **q)
     ts, i, pos, flow, dev, _t = share.pull_queue()
-    assert [t.path for t in ts] == ["/s/5.mp3", "/s/6.mp3", "/s/7.mp3", f"dav://{acc['id']}/a/č.mp3"] and (i, pos, dev) == (1, 61.5, "Telefon")
+    assert [t.path for t in ts] == [*(os.path.join(S, f"{n}.mp3") for n in (5, 6, 7)), f"dav://{acc['id']}/a/č.mp3"] and (i, pos, dev) == (1, 61.5, "Telefon")
     store.put("q_ts", now + 2)
     assert share.pull_queue() is None
     share.queue_file(home.tracks(rows), 30, 12.5, False, True, now + 3)
@@ -316,7 +317,7 @@ def test_share():
     assert not [f for f in os.listdir(share.folder()) if "telefon1" in f]
     os.remove(os.path.join(tracktable.playlist_dir(), "Domácí.m3u8"))
     db = library.connect()
-    db.execute("DELETE FROM tracks WHERE path LIKE '/s/%'")
+    db.execute("DELETE FROM tracks WHERE album LIKE 'Deska %'")
     db.commit()
     db.close()
     os.remove(os.path.join(store.data_dir(), "daily.json"))

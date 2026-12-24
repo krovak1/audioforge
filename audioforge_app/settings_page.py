@@ -84,7 +84,8 @@ class SettingsPage(Page):
                             "název, album a délka."), "Muted", True))
         b = box(_("Měsíční a roční přehled"))
         b.addWidget(label(_("Best of na kartě Domů se skládá z toho, co opravdu dohrajete. Aby byl na počítači i mobilu stejný, ukládá se historie do složky AudioForge "
-                            "ve vašem připojeném cloudu: jen interpret, název, album, počet přehrání a doba poslechu."), "Muted", True))
+                            "ve vašem připojeném cloudu: jen interpret, název, album, počet přehrání a doba poslechu. "
+                            "Ve stejné složce jsou i společné Daily Mixy, playlisty a místo, kde jste přestali poslouchat."), "Muted", True))
         self.hist = QComboBox()
         self.hist.setMinimumWidth(320)
         self.hist.activated.connect(lambda _i: self.pick_history())

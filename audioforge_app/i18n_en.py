@@ -527,7 +527,7 @@ EN = {
     'Přehled poslechu': 'Listening summary',
     'Nejčastější styl': 'Top style',
     'Měsíční a roční přehled': 'Monthly and yearly summary',
-    'Best of na kartě Domů se skládá z toho, co opravdu dohrajete. Aby byl na počítači i mobilu stejný, ukládá se historie do složky AudioForge ve vašem připojeném cloudu: jen interpret, název, album, počet přehrání a doba poslechu.': 'Best of on the Home page is built from what you really listen to. To keep it the same on your computer and phone, the history is saved in the AudioForge folder in your connected cloud: only artist, title, album, play count and listening time.',
+    'Best of na kartě Domů se skládá z toho, co opravdu dohrajete. Aby byl na počítači i mobilu stejný, ukládá se historie do složky AudioForge ve vašem připojeném cloudu: jen interpret, název, album, počet přehrání a doba poslechu. Ve stejné složce jsou i společné Daily Mixy, playlisty a místo, kde jste přestali poslouchat.': 'Best of on the Home page is built from what you really listen to. To keep it the same on your computer and phone, the history is saved in the AudioForge folder in your connected cloud: only artist, title, album, play count and listening time. The same folder holds the shared Daily Mixes, playlists and the place where you stopped listening.',
     'Do složky AudioForge se tam ukládá jen historie poslechu, jde to vypnout v Nastavení.': 'Only the listening history is saved there, in the AudioForge folder. You can turn it off in Settings.',
     'Historii ukládat': 'Save history',
     'Synchronizovat': 'Sync now',
