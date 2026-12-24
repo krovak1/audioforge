@@ -324,9 +324,10 @@ def daily(rows, today=None, now=None, names_=STYLE_NAMES):
 
 
 # --- Proud: hudba podle posluchače, která nekončí ---
-def stream(rows, last, skips, n, rng, now):
+def stream(rows, last, skips, n, rng, now, keep=False):
     """Dalších n skladeb Proudu za last (konec fronty). Vychází z oblíbených interpretů a stylů, nedávno hrané odloží,
-    přeskakované ubere a každou čtvrtou vybere z těch, které ještě nehrály. Styl drží několik skladeb za sebou."""
+    přeskakované ubere a každou čtvrtou vybere z těch, které ještě nehrály. Styl drží několik skladeb za sebou;
+    keep: drží ho pořád (pokračování po konci playlistu)."""
     pool = told(rows)
     st = styles(pool)
     who, liked = Counter(), Counter()
@@ -354,11 +355,13 @@ def stream(rows, last, skips, n, rng, now):
     for i in range(n):
         near = {lead(r) for r in out[-4:]}
         disc = {fold(r.album) for r in out[-8:]} - {""}
-        cur = st.get(out[-1].path, "") if out else ""
+        # skladba mimo výběr (jiná kopie, bez značek) má styl aspoň podle žánru
+        ref = out[skip - 1 if keep and skip else -1] if out else None        # keep: pořád podle konce původní fronty
+        cur = (st.get(ref.path) or style(ref.genre)) if ref is not None else ""
         year = int(out[-1].year) if out and (out[-1].year or "").isdigit() else 0
         run = 0
         for r in reversed(out):
-            if not cur or st.get(r.path) != cur:
+            if keep or not cur or st.get(r.path) != cur:
                 break
             run += 1
 
@@ -369,7 +372,7 @@ def stream(rows, last, skips, n, rng, now):
                 if r.path in used or not ok(x) or (a, fold(r.title)) in had:
                     continue
                 if cur:
-                    w *= (.02 if s == cur else 1) if run >= 6 else 1 if s == cur else .02
+                    w *= (.02 if s == cur else 1) if run >= 6 else 1 if s == cur else .0005 if keep else .02
                 if year and y and abs(year - y) > 10:
                     w *= .5
                 v = rng.random() ** (1 / w)
@@ -431,7 +434,7 @@ def follow(last):
     if i is not None:
         had = set(paths)
         return ms[i]["title"], tracks([r for r in ms[i]["rows"] if r.path not in had])
-    return "", tracks(stream(pool, last, skips(), 15, random.Random(), time.time()))
+    return "", tracks(stream(pool, last, skips(), 15, random.Random(), time.time(), True))
 
 
 def saved(rows, folder):

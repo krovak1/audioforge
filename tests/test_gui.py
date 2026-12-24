@@ -564,7 +564,12 @@ def go_on_checks(pg, rows):
     pl._set_current(pl.items[0])
     wait(lambda: len(pl.items) == len(al) + 15)
     store.put("shuffle", False)
-    assert len({t.path for t in pl.items}) == len(pl.items) and sum(st[t.path] == st[al[0].path] for t in pl.items[len(al):]) >= 5
+    assert len({t.path for t in pl.items}) == len(pl.items) and sum(st[t.path] == st[al[0].path] for t in pl.items[len(al):]) >= 13
+    # i po celém albu jednoho stylu se styl drží, a to i když skladba z fronty ve výběru není
+    for i in range(20):
+        for tail in (al, [r._replace(path="/jinde" + r.path) for r in al]):
+            q = home.stream(rows, tail, {}, 15, random.Random(i), 1e9, True)
+            assert sum(st[r.path] == st[al[0].path] for r in q) >= 13, [st[r.path] for r in q]
     for k, v in (("repeat", "all"), ("go_on", False)):
         old = store.get(k)
         store.put(k, v)
