@@ -538,6 +538,46 @@ def test_cloud_library():
         lib.reload()
 
 
+def go_on_checks(pg, rows):
+    """Konec fronty: po Daily Mixu další, jinak podobná hudba; opakování a vypnutí nic nepřidá."""
+    from audioforge_app import home
+    a, b, c = ([f"{k}{n}" for n in range(12)] for k in "abc")
+    ms = [a, b, c]
+    assert [home.next_mix(q, ms) for q in (a, a[::-1], a + b, b + c, a[:1], a + ["x", "y"], ["x", "y"])] == [1, 1, 2, 0, None, None, None]
+    assert home.next_mix(a + b + c, ms) is None and home.next_mix([], ms) is None
+    pl = W.pl
+    dm = [x for x in pg.shelves[0].tiles.m.items if x["kind"] == "mix"]
+    pl.replace(pg.tracks(dm[0]), play=False)
+    n = len(pl.items)
+    pl._set_current(pl.items[-2])
+    QTest.qWait(150)
+    assert len(pl.items) == n
+    pl._set_current(pl.items[-1])
+    wait(lambda: len(pl.items) > n)
+    assert {t.path for t in pl.items[n:]} == {r.path for r in dm[1]["rows"]} - {t.path for t in pl.items[:n]} and pl.pick_next() is pl.items[n]
+    # album: podobný styl, žádná skladba dvakrát, míchání nevadí
+    st = home.styles(rows)
+    al = [r for r in rows if r.album == "Album 24"]
+    store.put("shuffle", True)
+    pl.replace(home_tracks(al), play=False)
+    pl.history[:] = pl.items[1:]
+    pl._set_current(pl.items[0])
+    wait(lambda: len(pl.items) == len(al) + 15)
+    store.put("shuffle", False)
+    assert len({t.path for t in pl.items}) == len(pl.items) and sum(st[t.path] == st[al[0].path] for t in pl.items[len(al):]) >= 5
+    for k, v in (("repeat", "all"), ("go_on", False)):
+        old = store.get(k)
+        store.put(k, v)
+        pl.replace(home_tracks(al), play=False)
+        pl._set_current(pl.items[-1])
+        QTest.qWait(150)
+        assert len(pl.items) == len(al), k
+        store.put(k, old)
+    pl.replace([], play=False)
+    pl.current = None
+    pl.history.clear()
+
+
 def heart_checks(rows):
     """Srdíčko u hrající skladby, Oblíbené na Domů i v playlistech, přidání hrající skladby do playlistu."""
     from audioforge_app import home, playlistio, share
@@ -774,6 +814,7 @@ def test_home():
     best_checks(pg, rows)
     resume_checks(rows)
     heart_checks(rows)
+    go_on_checks(pg, rows)
     # velikosti
     hs = {}
     for k, *_x in home_page.VIEWS:

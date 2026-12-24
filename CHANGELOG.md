@@ -1,5 +1,9 @@
 # Změny
 
+## 1.5.1 – 24. 12. 2026
+
+- **Hudba po konci playlistu neskončí:** po Daily Mixu 1 naváže Daily Mix 2 a tak dál, po albu nebo jiném playlistu hudba ve stylu toho, co hrálo naposledy. V Nastavení jde vypnout, při opakování se nic nepřidává.
+
 ## 1.5.0 – 24. 12. 2026
 
 - **Srdíčko** u hrající skladby je teď vaše vlastní, neposílá se na Last.fm. Oblíbené jsou na Domů a mezi uloženými playlisty a přes připojený cloud jsou společné s mobilem.

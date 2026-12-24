@@ -34,6 +34,7 @@ class Player(QObject):
         self.resume_at, self.pushed, self.pulled = 0.0, 0.0, -99.0     # místo převzaté z jiného zařízení, poslední odeslání a stažení
         self.active = False                     # opravdu se tu hrálo, takže místo přehrávání patří do cloudu
         self.heard, self.noted = 0.0, None      # skutečná doba poslechu a co z ní už je v historii
+        self.dry = None                         # fronta, ke které už není co přidat
         self.flow, self.filling = False, False  # Proud: fronta se sama prodlužuje
         self.cover, self.dj, self.dj_info = None, False, {}
         self.info, self.live = {}, ("", "")
@@ -100,7 +101,9 @@ class Player(QObject):
     def _fill(self):
         """Proudu dochází skladby: přidat další a dávno zahrané zahodit."""
         i = self.index()
-        if not self.flow or self.filling or i < 0 or len(self.items) - i > 6:
+        if not self.flow:
+            return self._go_on()
+        if self.filling or i < 0 or len(self.items) - i > 6:
             return
         self.filling, items = True, self.items
         last = list(items)
@@ -117,6 +120,28 @@ class Player(QObject):
         def bad(_e):
             self.filling = False
         workers.run(lambda: home.flow(last, 15), ok, bad, pool="home")
+
+    def _go_on(self):
+        """Hraje poslední skladba fronty: připravit, co bude dál. Další Daily Mix, nebo hudbu v podobném stylu."""
+        t, items = self.current, self.items
+        if not store.get("go_on") or self.filling or self.dry is items or t is None or t.live or self.index() < 0 \
+                or store.get("repeat") != "off" or self.console or self.pick_next() is not None:
+            return
+        self.filling, last = True, list(items)
+
+        def ok(r):
+            self.filling = False
+            if self.items is not items or self.flow:
+                return self._fill()
+            if not r[1]:
+                self.dry = items            # není z čeho vybírat
+                return
+            self.add(r[1])
+            self.toast.emit(_("Dál bude hrát {n}.").format(n=r[0]) if r[0] else _("Playlist končí, dál bude hrát podobná hudba."))
+
+        def bad(_e):
+            self.filling, self.dry = False, items
+        workers.run(lambda: home.follow(last), ok, bad, pool="home")
 
     def replace(self, tracks, play=True, start=None):
         tracks = list(tracks)

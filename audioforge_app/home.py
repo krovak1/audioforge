@@ -412,6 +412,28 @@ def flow(last, n):
     return tracks(stream(source(chosen()), last, skips(), n, random.Random(), time.time()))
 
 
+def next_mix(last, mixes):
+    """Fronta skončila Daily Mixem: pořadí dalšího, ze kterého ještě nic nehrálo. last a mixes jsou cesty. None: fronta není Daily Mix."""
+    end, had = last[-10:], set(last)
+    for i, m in enumerate(mixes):
+        s = set(m)
+        if s and len(s & had) >= .6 * len(s) and sum(p in s for p in end) >= .9 * len(end):
+            return next((j % len(mixes) for j in range(i + 1, i + len(mixes)) if len(set(mixes[j % len(mixes)]) - had) >= .5 * len(set(mixes[j % len(mixes)]))), None)
+    return None
+
+
+def follow(last):
+    """Co hrát, když fronta dojde: po Daily Mixu další Daily Mix, jinak hudba ve stylu toho, co hrálo naposledy. (název mixu, skladby)"""
+    pool = source(chosen())
+    ms = daily(pool)
+    paths = [t.path for t in last]
+    i = next_mix(paths, [[r.path for r in m["rows"]] for m in ms])
+    if i is not None:
+        had = set(paths)
+        return ms[i]["title"], tracks([r for r in ms[i]["rows"] if r.path not in had])
+    return "", tracks(stream(pool, last, skips(), 15, random.Random(), time.time()))
+
+
 def saved(rows, folder):
     """Uložené playlisty; co z nich je v knihovně, má i obal."""
     by, out = {r.path: r for r in rows}, []

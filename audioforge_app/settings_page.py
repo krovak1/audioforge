@@ -78,6 +78,7 @@ class SettingsPage(Page):
         check(b, _("Zavřením okna jen schovat do oznamovací oblasti"), "close_to_tray")
         check(b, _("Oznámit novou skladbu, když je okno schované"), "notify")
         check(b, _("Po spuštění pokračovat tam, kde jsem skončil"), "resume")
+        check(b, _("Po konci playlistu hrát dál: další Daily Mix, nebo podobnou hudbu"), "go_on", self.pl._fill)
         check(b, _("Stahovat loga rádií"), "radio_logos")
         b = box(_("Texty skladeb"))
         check(b, _("Hledat texty na internetu (LRCLIB)"), "lyrics_net")

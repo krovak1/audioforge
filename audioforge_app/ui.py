@@ -137,6 +137,7 @@ class DeckBar(QWidget):
         n = o[(o.index(store.get("repeat")) + 1) % 3 if store.get("repeat") in o else 0]
         store.put("repeat", n)
         self.pl.reprepare()
+        self.pl._fill()
         self.app.toast({"off": _("Neopakovat"), "all": _("Opakovat vše"), "one": _("Opakovat skladbu")}[n])
         self.paint_icons()
 
