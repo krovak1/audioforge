@@ -308,6 +308,22 @@ def test_share():
     assert [t.path for t in ts] == [*(os.path.join(S, f"{n}.mp3") for n in (5, 6, 7)), f"dav://{acc['id']}/a/č.mp3"] and (i, pos, dev) == (1, 61.5, "Telefon")
     store.put("q_ts", now + 2)
     assert share.pull_queue() is None
+    # tlačítko: bere i starší místo, dopočítá čas a skladbu najde podle složky a souboru, i když má jiné značky
+    put("fronta", ts=share.now_ms() - 20_000, playing=True, index=0, pos=60_000, flow=False, songs=[["", "neznámá", "", 200, "", "Hudba/s/9.mp3"], *sg([10])])
+    ts, i, pos, *_x = share.pull_queue(True)
+    assert ts[0].path == os.path.join(S, "9.mp3") and i == 0 and 79 < pos < 90, (ts, pos)
+    put("fronta", ts=1, playing=False, index=0, pos=0, flow=False, songs=[["Nikdo", "Nemám", "", 1, ""]])
+    try:
+        share.pull_queue(True)
+        raise AssertionError("mělo říct, že skladby chybí")
+    except LookupError as e:
+        assert "knihovně" in str(e)
+    f = share.Files()
+    f.add("A/Album 1/CD1/01.mp3", 100, "x", 1)
+    f.add("A/Album 2/CD1/01.mp3", 150, "y", 2)
+    g = lambda p, s: f.find(R("", "?", "", s, "", p))           # noqa: E731
+    assert g("pCloud/Á/Album 2/CD1/01.mp3", 0) == 2 and g("B/Jiné/CD1/01.mp3", 300) is None and g("B/Jiné/CD2/01.mp3", 0) is None
+    assert share.tail("C:\\Users\\M\\Hudba\\A\\B\\c.mp3") == "Hudba/A/B/c.mp3"
     share.queue_file(home.tracks(rows), 30, 12.5, False, True, now + 3)
     share.push_queue()
     o = json.load(open(os.path.join(tp, f"fronta-{history.device()}.json"), encoding="utf-8"))

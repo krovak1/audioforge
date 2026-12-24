@@ -512,6 +512,21 @@ def resume_checks(rows):
         done = []
         pl.pull_queue(lambda: done.append(1))
         assert done == [1]
+        # tlačítko: přepne i když tu hraje, a při chybě vysvětlí
+        msg, pull = [], share.pull_queue
+        pl.toast.connect(msg.append)
+        share.pull_queue = lambda force: (ts, 1, 33.0, False, "Telefon", 9)
+        pl.continue_remote()
+        wait(lambda: len(res) == 2)
+        assert res[1] == (ts[1], 33.0) and pl.current is ts[1]
+
+        def no(force):
+            raise LookupError("proč ne")
+        share.pull_queue = no
+        pl.continue_remote()
+        wait(lambda: "proč ne" in msg)
+        share.pull_queue = pull
+        pl.toast.disconnect(msg.append)
     finally:
         pl.state, share.queue_file, pl._resolve = "stopped", keep, load
         del pl.__dict__["_resolve"]

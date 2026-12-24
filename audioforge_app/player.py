@@ -373,7 +373,11 @@ class Player(QObject):
         self.pushed, ts = time.monotonic(), share.now_ms()
         store.put("q_ts", ts, False)
         a = (list(self.items), i, 0.0 if self.current.live else self.position(), self.state == "playing" if playing is None else playing, self.flow, ts)
-        workers.run(lambda: (share.queue_file(*a), share.push_queue()), None, lambda _e: None, pool="share")
+
+        def failed(_e, n=0):        # výpadek sítě: zkusit to ještě několikrát, pokud mezitím neodešlo nic novějšího
+            if n < 4 and store.get("q_ts") == ts:
+                QTimer.singleShot(15_000 * (n + 1), lambda: store.get("q_ts") == ts and workers.run(share.push_queue, None, lambda e: failed(e, n + 1), pool="share"))
+        workers.run(lambda: (share.queue_file(*a), share.push_queue()), None, failed, pool="share")
 
     def pull_queue(self, then=None, wait=0):
         """Převezme novější frontu z jiného zařízení, pokud tu zrovna nic nehraje. then se zavolá vždy, nejpozději za wait ms."""
@@ -394,6 +398,17 @@ class Player(QObject):
                 self.adopt(*q)
             end()
         workers.run(share.pull_queue, ok, lambda _e: end(), pool="share")
+
+    def continue_remote(self):
+        """Tlačítko Pokračovat z mobilu: vezme poslední místo z mobilu a hned hraje."""
+        self.toast.emit(_("Hledám, kde jste skončili…"))
+
+        def ok(q):
+            if q:
+                self.adopt(*q)
+                self.play()
+        workers.run(lambda: share.pull_queue(True), ok,
+                    lambda e: self.toast.emit(str(e) if isinstance(e, LookupError) else _("Nepovedlo se: {e}").format(e=e)), pool="share")
 
     def adopt(self, tracks, index, pos, flow, device, ts):
         if self.state != "stopped":
@@ -424,8 +439,8 @@ class Player(QObject):
         if self.dj:
             QTimer.singleShot(300, self.reprepare)
         self._fill()
-        if self.state in ("playing", "buffering") and time.monotonic() - self.pushed > 15:
-            QTimer.singleShot(1500, lambda: self.current is t and self.push_queue())
+        if self.state in ("playing", "buffering"):
+            QTimer.singleShot(3000, lambda: self.current is t and self.push_queue())
 
     def _advanced(self, t):
         if self.current is not None:
@@ -668,7 +683,7 @@ class Player(QObject):
         now, pos = time.monotonic(), self.position()
         dt, self._last = now - self._last[0], (now, pos)
         t = self.current
-        if self.state == "playing" and (not self.active or now - self.pushed > 120):
+        if self.state == "playing" and (not self.active or now - self.pushed > 60):
             self.active = True
             self.push_queue()
         if self.state == "playing" and t is not None and not t.live:

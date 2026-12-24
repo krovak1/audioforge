@@ -2,7 +2,7 @@
 
 Ve složce AudioForge v cloudu má každé zařízení svoje soubory mixy-, playlisty- a fronta-<zařízení>.json, píše jen
 do nich a cizí jen čte. Stejný formát i pravidla má AudioForge pro Android (Share.kt, Shared.kt).
-Skladba je [interpret, název, album, sekundy, umístění]; umístění je „pcloud:/cesta“, „onedrive:/cesta“, „dav:server/cesta“ nebo „radio:adresa“.
+Skladba je [interpret, název, album, sekundy, umístění, konec cesty k souboru]; umístění je „pcloud:/cesta“, „onedrive:/cesta“, „dav:server/cesta“ nebo „radio:adresa“.
 """
 import datetime
 import hashlib
@@ -16,11 +16,12 @@ import urllib.parse
 from collections import namedtuple
 
 from . import history, home, playlistio, store, webdav
+from .i18n import tr as _
 from .library import fold
 from .tags import Track
 
 FILE = re.compile(r"(mixy|playlisty|fronta)-([A-Za-z0-9]+)\.json")
-Ref = namedtuple("Ref", "artist title album sec ref")
+Ref = namedtuple("Ref", "artist title album sec ref file", defaults=("",))
 PL = namedtuple("PL", "name ts gone songs")         # playlist ve společném tvaru
 QUEUE = 300
 _lock = threading.RLock()
@@ -112,6 +113,38 @@ def step(local, state, shown, remotes, can, now, tag):
 
 
 # --- skladby ---
+def tail(path):
+    """Poslední čtyři části cesty; podle nich se pozná stejný soubor v počítači a v cloudu."""
+    return "/".join([x for x in path.replace("\\", "/").split("/") if x][-4:])
+
+
+class Files:
+    """Hledá soubor podle konce cesty: stejná složka s hudbou v počítači i v cloudu má jiný začátek, ale stejný konec."""
+    def __init__(self):
+        self.by = {}
+
+    def add(self, file, sec, key, x):
+        p = fold(file).split("/")
+        self.by.setdefault(p[-1], []).append((p, sec, key, x))
+
+    def find(self, r):
+        p, k = fold(r.file).split("/"), rkey(r)
+        c = self.by.get(p[-1]) if p[-1] else None
+        if not c:
+            return None
+
+        def same(q):
+            n = 0
+            while n < min(len(p), len(q)) and p[-1 - n] == q[-1 - n]:
+                n += 1
+            return n
+        n, _key, (_p, sec, key, x) = max(((same(e[0]), e[2] == k, e) for e in c), key=lambda e: e[:2])
+        near = r.sec > 0 and sec > 0 and abs(r.sec - sec) <= 3
+        if n >= 3 or key == k or n == 2 and (near or not r.sec or not sec) or len(c) == 1 and near:
+            return x
+        return None
+
+
 def _kind(acc):
     if acc.get("type") == "onedrive":
         return "onedrive:"
@@ -121,20 +154,25 @@ def _kind(acc):
 
 def ref(t):
     """Track nebo Row → společný tvar."""
-    kind, r = getattr(t, "kind", "file"), ""
+    kind, r, f = getattr(t, "kind", "file"), "", ""
     if kind == "dav":
         cid, p = webdav.split(t.path)
         acc = webdav.account(cid)
-        r = _kind(acc) + p if acc else ""
+        r, f = _kind(acc) + p if acc else "", tail(p)
     elif kind == "radio":
         return Ref("", t.title or t.path, t.cover or "", 0, "radio:" + t.path)
     elif kind != "file":
         r = kind + ":" + t.path
-    return Ref(t.artist or "", t.title or os.path.splitext(os.path.basename(t.path))[0], t.album or "", int(t.duration or 0), r)
+    else:
+        f = tail(t.path)
+    return Ref(t.artist or "", t.title or os.path.splitext(os.path.basename(t.path))[0], t.album or "", int(t.duration or 0), r, f)
 
 
 def _mk(x):
-    return Ref(str(x[0]), str(x[1]), str(x[2]), int(x[3]), str(x[4])) if isinstance(x, list) and len(x) >= 5 and x[1] else None
+    if not isinstance(x, list) or len(x) < 5 or not x[1]:
+        return None
+    r = str(x[4])
+    return Ref(str(x[0]), str(x[1]), str(x[2]), int(x[3]), r, str(x[5]) if len(x) > 5 else tail(r.partition(":")[2]) if r.startswith(("pcloud:", "onedrive:", "dav:")) else "")
 
 
 def _refs(l):
@@ -144,16 +182,18 @@ def _refs(l):
 class Index:
     """Hledá společnou skladbu tady: nejdřív v knihovně, pak v připojeném cloudu."""
     def __init__(self, rows):
-        self.by = {}
+        self.by, self.files = {}, Files()
         for r in rows:
+            k = rkey(Ref(r.artist or "", r.title or "", "", 0, ""))
+            self.files.add(tail(r.path), int(r.duration or 0), k, r)
             if r.title:
-                self.by.setdefault(rkey(Ref(r.artist or "", r.title, "", 0, "")), r)
+                self.by.setdefault(k, r)
         self.acc = {}
         for a in store.get("clouds"):
             self.acc.setdefault(_kind(a), a)
 
     def row(self, r):
-        return self.by.get(rkey(r))
+        return self.files.find(r) or self.by.get(rkey(r))
 
     def track(self, r):
         x = self.row(r)
@@ -354,22 +394,34 @@ def push_queue():
         _upload(acc, "fronta")
 
 
-def pull_queue():
-    """Novější fronta z jiného zařízení: (skladby, index, sekundy, proud, zařízení, ts), nebo None."""
+def pull_queue(force=False):
+    """Fronta z jiného zařízení: (skladby, index, sekundy, proud, zařízení, ts). Sama od sebe jen když je novější a jinde se už nehraje, jinak None.
+    S force (tlačítko Pokračovat) poslední známá vždy; když to nejde, LookupError s vysvětlením."""
     acc = history.target()
     if acc is None:
+        if force:
+            raise LookupError(_("Nejdřív na kartě Cloud připojte stejný cloud jako v mobilu."))
         return None
     _fetch(acc, webdav.history_list(acc), ("fronta",))
     c = [d for d in _others("fronta") if isinstance(d.get("ts"), int)]
     if not c:
+        if force:
+            raise LookupError(_("V cloudu „{c}“ zatím není nic z mobilu. Pusťte tam hudbu a zkontrolujte, že je připojený stejný cloud.").format(c=acc.get("name", "")))
         return None
     d = max(c, key=lambda x: x["ts"])
-    if d["ts"] <= store.get("q_ts") or d.get("playing") and now_ms() - d["ts"] < 180_000:
+    age = now_ms() - d["ts"]
+    if not force and (d["ts"] <= store.get("q_ts") or d.get("playing") and age < 180_000):
         return None                 # tady se hrálo později, nebo to tam ještě hraje
-    l, i = _refs(d.get("songs")), int(d.get("index") or 0)
+    l, i, pos = _refs(d.get("songs")), int(d.get("index") or 0), (d.get("pos") or 0) / 1000
     ix = Index(home.load())
     got = [(n, t) for n, t in ((n, ix.track(r)) for n, r in enumerate(l)) if t is not None]
     if not got:
+        if force:
+            raise LookupError(_("Skladby z mobilu tu v knihovně nejsou. Přidejte do ní stejnou složku s hudbou."))
         return None
     at = next((j for j, (n, _t) in enumerate(got) if n >= i), len(got) - 1)
-    return [t for _n, t in got], at, (d.get("pos") or 0) / 1000 if got[at][0] == i else 0.0, bool(d.get("flow")), str(d.get("device") or ""), d["ts"]
+    if got[at][0] != i:
+        pos = 0.0
+    elif d.get("playing") and 0 < age < 120_000 and l[i].sec > 10:
+        pos = min(pos + age / 1000, l[i].sec - 5)       # v mobilu mezitím hrálo dál
+    return [t for _n, t in got], at, pos, bool(d.get("flow")), str(d.get("device") or ""), d["ts"]

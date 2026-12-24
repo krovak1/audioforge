@@ -478,6 +478,8 @@ class HomePage(Page):
         self.data, self.seed, self.gen, self.stale, self.busy, self.day = None, random.random(), 0, True, False, None
         self.shelves = []
         self.edit = button(_("Upravit"), "edit", self.customize, tip=_("Které řady se ukážou a v jakém pořadí"))
+        self.head.addWidget(button(_("Pokračovat z mobilu"), "play", self.pl.continue_remote, tip=_("Pustí hudbu tam, kde jste v mobilu skončili")))
+        self.head.addSpacing(6)
         self.views = {}
         for k, n, _px, ic in VIEWS:
             b = tool(ic, _(n), lambda _c=False, k=k: self.set_view(k), 18, True)

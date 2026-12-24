@@ -1,5 +1,11 @@
 # Změny
 
+## 1.3.1 – 24. 12. 2026
+
+- **Tlačítko Pokračovat z mobilu** na kartě Domů: pustí hudbu tam, kde jste v mobilu skončili, i když tady zrovna hraje něco jiného. Když to nejde, řekne proč.
+- Stejná skladba se v počítači a v cloudu pozná i podle složky a názvu souboru, nejen podle interpreta a názvu. Funguje to tedy i bez značek a u skladeb, které jsou na více albech.
+- Místo přehrávání se do cloudu ukládá častěji a po výpadku sítě se odeslání zopakuje.
+
 ## 1.3.0 – 24. 12. 2026
 
 - **Měsíční a roční přehled:** každý měsíc vznikne na kartě Domů „Best of“ minulého měsíce a každý rok „Best of“ minulého roku, s dobou poslechu a nejhranějšími interprety. Počítá se od téhle verze.
