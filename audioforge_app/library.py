@@ -50,8 +50,11 @@ def connect():
     return db
 
 
-def visible(src):
-    """Podmínka SQL: „all“ ukáže každou skladbu jednou, podle toho, co má v nastavení přednost."""
+def visible(src, tag=0):
+    """Podmínka SQL: „all“ ukáže každou skladbu jednou, podle toho, co má v nastavení přednost.
+    tag: 0 všechno, 1 jen s ID3 (interpret a název), 2 jen bez ID3. Soubor, který se z cloudu teprve čte, je zatím jen ve „všechno“."""
+    if tag:
+        return f"{visible(src)} AND tagged=1 AND COALESCE(bare,0)={int(tag == 2)}"
     if src == "all":
         return f"NOT (dup=1 AND {'NOT ' if store.get('home_from').startswith('cloud') else ''}{CLOUD})"
     return CLOUD if src == "cloud" else f"NOT {CLOUD}"
@@ -313,8 +316,8 @@ def remove_root(root):
     db.close()
 
 
-def _where(q="", artist=None, album=None, genre=None, src="all"):
-    w, a = [visible(src)], []
+def _where(q="", artist=None, album=None, genre=None, src="all", tag=0):
+    w, a = [visible(src, tag)], []
     for word in fold(q).split():
         w.append("search LIKE ? ESCAPE '!'")
         a.append("%" + word.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%")
@@ -335,8 +338,8 @@ ORDER = {"artist": f"{ARTIST} COLLATE NOCASE, year, album COLLATE NOCASE, discno
          "title": "title COLLATE NOCASE", "added": "added DESC", "plays": "plays DESC, title", "year": "year DESC, album, trackno"}
 
 
-def tracks(q="", artist=None, album=None, genre=None, order="artist", src="all"):
-    w, a = _where(q, artist, album, genre, src)
+def tracks(q="", artist=None, album=None, genre=None, order="artist", src="all", tag=0):
+    w, a = _where(q, artist, album, genre, src, tag)
     db = connect()
     try:
         return [track(r) for r in
@@ -345,10 +348,10 @@ def tracks(q="", artist=None, album=None, genre=None, order="artist", src="all")
         db.close()
 
 
-def groups(col, q="", artist=None, genre=None, src="all"):
+def groups(col, q="", artist=None, genre=None, src="all", tag=0):
     """[(název, počet)] interpretů, alb nebo žánrů."""
     c = {"artist": ARTIST, "album": "album", "genre": "genre"}[col]
-    w, a = _where(q, artist, None, genre, src)
+    w, a = _where(q, artist, None, genre, src, tag)
     db = connect()
     try:
         r = db.execute(f"SELECT {c},COUNT(*) FROM tracks WHERE {w} GROUP BY {c}", a).fetchall()
@@ -367,10 +370,10 @@ def bare():
         db.close()
 
 
-def stats(src="all"):
+def stats(src="all", tag=0):
     db = connect()
     try:
-        return db.execute(f"SELECT COUNT(*),COUNT(DISTINCT {ARTIST}),COUNT(DISTINCT album),COALESCE(SUM(duration),0) FROM tracks WHERE {visible(src)}").fetchone()
+        return db.execute(f"SELECT COUNT(*),COUNT(DISTINCT {ARTIST}),COUNT(DISTINCT album),COALESCE(SUM(duration),0) FROM tracks WHERE {visible(src, tag)}").fetchone()
     finally:
         db.close()
 

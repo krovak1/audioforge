@@ -260,13 +260,23 @@ class LibraryPage(Page):
         self.src.setCurrentIndex(max(0, self.src.findData(store.get("lib_src"))))
         self.src.setToolTip(_("Skladba, která je v počítači i v cloudu, se ve „Vše“ ukáže jen jednou."))
         self.src.activated.connect(lambda _i: (store.put("lib_src", self.src.currentData()), self.reload()))
+        self.tag = QComboBox()
+        for k, n in enumerate(("Všechny skladby", "Jen s ID3 tagy", "Jen bez ID3 tagů")):
+            self.tag.addItem(_(n), k)
+        self.tag.setCurrentIndex(max(0, self.tag.findData(store.get("lib_tag"))))
+        self.tag.setToolTip(_("S ID3 tagy znamená, že má soubor vyplněného interpreta i název."))
+        self.tag.activated.connect(lambda _i: (store.put("lib_tag", self.tag.currentData()), self.reload()))
         self.cloud_busy, self.cloud_again, self.cloud_stop = False, False, False
         self.scanb = button(_("Aktualizovat"), "update", self.scan)
         self.idb = button(_("Rozpoznat"), "search", self.identify, tip=_("Doplní značky skladbám, kterým chybí interpret nebo název"))
         self.head.addWidget(self.idb)
         self.v.addLayout(Flow(button(_("Přidat složku"), "folder", self.add_menu, "Primary"), self.scanb,
                               button(_("Složky"), "list", self.roots), None, self.src, self.genre, self.order, stretch=False))
-        self.v.addWidget(self.q)
+        h = QHBoxLayout()
+        h.setSpacing(8)
+        h.addWidget(self.q, 1)
+        h.addWidget(self.tag)
+        self.v.addLayout(h)
         self.artists, self.albums = QListWidget(), QListWidget()
         self.artists.currentRowChanged.connect(lambda _i: self.load_albums())
         self.albums.currentRowChanged.connect(lambda _i: self.load_tracks())
@@ -313,29 +323,29 @@ class LibraryPage(Page):
 
     def reload(self):
         q = self.q.text()
-        src = self.source()
+        src, tag = self.source(), self.tag.currentData()
         self.src.setVisible(bool(store.get("cloud_library")))
-        n, a, al, d = library.stats(src)
+        n, a, al, d = library.stats(src, tag)
         self.sub.setText(_("{n} skladeb, {a} interpretů, {b} alb, {t}").format(n=n, a=a, b=al, t=fmt(d)) if n else "")
         g = self.genre.currentData()
         self.genre.clear()
         self.genre.addItem(_("Všechny žánry"), None)
-        for x, _c in library.groups("genre", src=src):
+        for x, _c in library.groups("genre", src=src, tag=tag):
             if x:
                 self.genre.addItem(x, x)
         self.genre.setCurrentIndex(max(0, self.genre.findData(g) if g else 0))
-        self._fill(self.artists, library.groups("artist", q, genre=self.genre.currentData(), src=src), _("Všichni interpreti"))
+        self._fill(self.artists, library.groups("artist", q, genre=self.genre.currentData(), src=src, tag=tag), _("Všichni interpreti"))
         self.load_albums()
 
     def load_albums(self):
-        self._fill(self.albums, library.groups("album", self.q.text(), self._sel(self.artists), self.genre.currentData(), self.source()),
+        self._fill(self.albums, library.groups("album", self.q.text(), self._sel(self.artists), self.genre.currentData(), self.source(), self.tag.currentData()),
                    _("Všechna alba"))
         self.load_tracks()
 
     def load_tracks(self):
         self.gen += 1
         gen = self.gen
-        a = (self.q.text(), self._sel(self.artists), self._sel(self.albums), self.genre.currentData(), self.order.currentData(), self.source())
+        a = (self.q.text(), self._sel(self.artists), self._sel(self.albums), self.genre.currentData(), self.order.currentData(), self.source(), self.tag.currentData())
 
         def done(r):
             if gen == self.gen:

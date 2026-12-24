@@ -516,6 +516,14 @@ def test_cloud_library():
         lib.src.setCurrentIndex(lib.src.findData("cloud"))
         lib.src.activated.emit(0)
         wait(lambda: [t.kind for t in lib.table.m.rows] == ["dav", "dav"] and lib.table.m.rows[0].artist == "Z cloudu")
+        db = library.connect()
+        db.execute("UPDATE tracks SET bare=1 WHERE path LIKE '%b.mp3'")
+        db.commit()
+        db.close()
+        for i, want in ((1, ["dav://c1/Hudba/a.mp3"]), (2, ["dav://c1/Hudba/Album/b.mp3"]), (0, 2)):
+            lib.tag.setCurrentIndex(i)
+            lib.tag.activated.emit(i)
+            wait(lambda: len(lib.table.m.rows) == 2 if want == 2 else [t.path for t in lib.table.m.rows] == want)
         W.pages["set"].pick_from("cloud")
         assert [r.kind for r in home.chosen()] == ["dav", "dav"]
         c.go("/Hudba")

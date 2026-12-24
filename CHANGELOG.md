@@ -4,6 +4,7 @@
 
 - **Srdíčko** u hrající skladby je teď vaše vlastní, neposílá se na Last.fm. Oblíbené jsou na Domů a mezi uloženými playlisty a přes připojený cloud jsou společné s mobilem.
 - **Lepší doporučování:** oblíbené skladby, jejich interpreti a styly mají větší váhu v Proudu a Daily Mixech.
+- **Filtr ID3 v Knihovně:** všechny skladby, jen s ID3 tagy, nebo jen bez nich, stejně jako v mobilu.
 - Domů už nemá velké karty Náhodné album a Náhodný playlist, stejně jako v mobilu. Náhodná alba mají svou řadu a místo playlistu je Proud.
 - **Přidat do playlistu:** tlačítko plus vedle srdíčka přidá právě hrající skladbu do uloženého nebo nového playlistu.
 
