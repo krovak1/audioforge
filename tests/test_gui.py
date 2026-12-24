@@ -4,6 +4,7 @@ import ast
 import glob
 import io
 import os
+import random
 import sys
 import time
 import zipfile
@@ -59,7 +60,7 @@ def test_translation():
         s |= {n for _k, n in lst}
     from audioforge_app import home
     from audioforge_app import home_page
-    s |= {n for _k, n, _on in home.SECTIONS} | {v[1] for v in home_page.VIEWS}
+    s |= {n for _k, n, _on in home.SECTIONS} | {v[1] for v in home_page.VIEWS} | set(home.STYLE_NAMES.values())
     s |= set(dialogs.IdentifyDialog.STAGES.values()) | set(dialogs.IdentifyDialog.COLS) - {""}
     s |= {x for p in settings_page.KEYS for x in p} | set(classic.ClassicWindow.TIPS.values())
     assert not s - set(i18n.EN) - SAME, s - set(i18n.EN) - SAME
@@ -434,6 +435,63 @@ def test_lyrics_scroll():
     assert v.y == 0                                                                 # rádio: délka není známá
 
 
+def flow_checks(pg, rows):
+    """Proud: výběr, dlaždice, prodlužování fronty a přeskakování."""
+    from audioforge_app import home
+    now = 1e9
+    fav = [r._replace(plays=9, last=now - 20 * 86400) if r.artist in ("Interpret 0", "Interpret 1") else r._replace(plays=0, last=0) for r in rows]
+    q = home.stream(fav, [], {}, 40, random.Random(3), now)
+    assert len({r.path for r in q}) == 40 and "/s/set.mp3" not in {r.path for r in q}
+    st = home.styles(rows)
+    assert sum(st[a.path] != st[b.path] for a, b in zip(q, q[1:])) <= 14                       # styl drží po blocích
+    assert all(len({r.artist for r in q[i:i + 3]}) == 3 for i in range(38))
+    more = home.stream(fav, q, {}, 40, random.Random(4), now)
+    assert len({r.path for r in q + more}) == 80
+
+    def share(skips):
+        return sum(r.artist == "Interpret 0" for s in range(15) for r in home.stream(fav, [], skips, 30, random.Random(s), now))
+    assert share({"interpret 0": 6}) * 2 < share({}), (share({"interpret 0": 6}), share({}))
+    assert len(home.stream(fav[:3], [], {}, 20, random.Random(1), now)) == 3 and home.stream([], [], {}, 5, random.Random(1), now) == []
+    want = {"Eurodance": "dance", "Heavy Metal": "metal", "Pop Rock": "rock", "Hip Hop": "rap", "Therapy": "therapy", "Other": "", "Synthpop": "pop", "(17)": "(17)"}
+    assert {g: home.style(g) for g in want} == want
+    # dlaždice stojí první v řadě Daily Mix a hraje na jedno klepnutí
+    v, pl = pg.shelves[0].tiles, W.pl
+    assert v.m.items[0]["kind"] == "flow" and v.m.items[1]["title"] == "Daily Mix 1"
+    keep, played = pl.play, []
+    pl.play = lambda t=None, start=0.0: (played.append(t), pl._set_current(t))
+    try:
+        r = v.visualRect(v.m.index(0))
+        QTest.mouseClick(v.viewport(), Qt.MouseButton.LeftButton, pos=r.topLeft() + QPoint(40, 40))
+        wait(lambda: pl.flow and len(pl.items) == 25)
+        assert played == [pl.items[0]] and pg.stack.currentIndex() == 0 and store.get("flow")
+        store.put("shuffle", True)
+        assert pl.pick_next() is pl.items[1]                        # pořadí Proudu míchání nemění
+        store.put("shuffle", False)
+        for n in range(1, 19):
+            pl._set_current(pl.items[n])
+            assert len(pl.items) == 25
+        pl._set_current(pl.items[19])
+        wait(lambda: len(pl.items) == 40)
+        assert len({t.path for t in pl.items}) == 40
+        # přeskočení ubere, doposlouchání vrací
+        home.skipped(pl.items[0], 1)
+        k = home.lead(pl.items[0])
+        assert home.skips()[k] == 1
+        home.skipped(pl.items[0], -.5)
+        assert home.skips()[k] == .5
+        home.skipped(pl.items[0], -.5)
+        assert k not in home.skips()
+        pl.set_flow(True)
+        assert not W.grab().isNull()
+        pl.replace([], play=False)                                  # jiná hudba Proud ukončí
+        assert not pl.flow and not store.get("flow")
+    finally:
+        pl.play = keep
+        del pl.__dict__["play"]
+        pl.current = None
+        pl.history.clear()
+
+
 def test_home():
     from collections import Counter
     import random
@@ -443,10 +501,10 @@ def test_home():
     wait(lambda: pg.data is not None)
     db = library.connect()
     gs = ("House", "Rock/Pop", "Trance", "Folk", "Jazz", "Metal", "Techno", "")
-    for a in range(64):
+    for a in range(112):
         for n in range(1, 9):
             t = tags.Track(path=f"/hudba/{a}/{n}.mp3", title=f"Skladba {a}-{n}", artist=f"Interpret {a // 2}", album=f"Album {a}", duration=200,
-                           trackno=n, year=str(1975 + a), genre=gs[a % 8])
+                           trackno=n, year=str(1975 + a % 50), genre=gs[a % 8])
             db.execute("INSERT INTO tracks(path,title,artist,album,albumartist,duration,trackno,year,genre,mtime,added,plays,last) VALUES(?,?,?,?,'',?,?,?,?,1,?,?,?)",
                        (t.path, t.title, t.artist, t.album, t.duration, n, t.year, t.genre, a * 86400, a % 5, 9 if a == 7 else 0))
     db.execute("INSERT INTO tracks(path,title,artist,album,albumartist,duration,genre,mtime,added) VALUES('/s/set.mp3','Hodinový set','DJ','','',4000,'House',1,1)")
@@ -461,6 +519,28 @@ def test_home():
         assert 25 <= len(m["rows"]) <= 50 and len(m["covers"]) in (1, 4)
         ar = [r.artist for r in m["rows"]]
         assert sum(x == y for x, y in zip(ar, ar[1:])) <= 3
+    # každý mix drží jeden styl a má název
+    st = home.styles(rows)
+    for day in range(30):
+        ms = home._make_daily(rows, f"s{day}", 1e9)
+        assert len(ms) == 6 and len({m["style"] for m in ms}) >= 4
+        for m in ms:
+            assert len({st[x] for x in m["paths"]}) == 1 or m["style"] == "oldies" and {st[x] for x in m["paths"]} <= {"rock", "pop", ""}
+        gr = [m["style"] if m["style"] == "oldies" else st[m["paths"][0]] for m in ms]
+        assert len([1 for a, b in zip(gr, gr[1:]) if a != b]) == len(set(gr)) - 1             # stejný styl vedle sebe
+    names = {home.theme_name(k, d) for _g, k, d, _r in home.themes(home.told(rows))}
+    assert {"House", "Trance", "Folk a country"} <= names, names
+    # jediný styl v knihovně: pořád šest mixů, i když se skladby začnou opakovat
+    metal = [r._replace(genre="Metal", year="") for r in rows[:260]]
+    ms = home._make_daily(metal, "x", 1e9)
+    assert len(ms) == 6 and {home.theme_name(m["style"], m["decade"]) for m in ms} == {"Metal"} and len({tuple(sorted(m["paths"])) for m in ms}) == 6
+    # velký styl se rozdělí na období; bez žánru rozhodne interpret; bez značek se do mixů nic nedostane
+    rock = [rows[0]._replace(path=f"/r/{n}", title=f"R{n}", artist=f"B{n // 2}", album=f"X{n}", genre="Rock", year="1994" if n < 100 else "2005") for n in range(200)]
+    assert [home.theme_name(k, d) for _g, k, d, _r in home.themes(rock)] == ["Rock · 1990–1999", "Rock · 2000–2009"]
+    assert [home.theme_name(k, d) for _g, k, d, _r in home.themes([x._replace(year="1968") for x in rock])] == ["Oldies"]
+    assert home.styles([rock[0], rock[1]._replace(genre="")])["/r/1"] == "rock"
+    assert len(home._make_daily([x._replace(genre="", year="") for x in rock], "d", 1e9)) >= 3
+    assert home._make_daily([x._replace(bare=1) for x in rock], "d", 1e9) == [] and home.random_playlist([x._replace(artist="") for x in rock], [], random, "vše") is None
     # žánr, ve kterém je jediné album, není na mix; ani když má album spoustu hostů
     one = [rows[0]._replace(path=f"/at/{n}.mp3", title=f"T{n}", artist="A*Teens" if n % 2 else f"A*Teens feat. Host {n}", album="Teen Spirit",
                             genre="Europop", plays=20) for n in range(60)]
@@ -490,7 +570,7 @@ def test_home():
     playlistio.save(os.path.join(tracktable.playlist_dir(), "Můj výběr.m3u8"), home.tracks(rows[:5]), relative=False)
     W.pages["list"].load_saved()
     wait(lambda: [s.sid for s in pg.shelves] == ["daily", "recent", "added", "random", "saved"])
-    assert pg.shelves[1].tiles.m.items[0]["title"] == "Album 7" and pg.shelves[2].tiles.m.items[0]["title"] == "Album 63"
+    assert pg.shelves[1].tiles.m.items[0]["title"] == "Album 7" and pg.shelves[2].tiles.m.items[0]["title"] == "Album 111"
     assert pg.album.isVisible() and pg.playlist.isVisible()
     for h in (pg.album, pg.playlist):
         k = h.it["key"]
@@ -508,17 +588,18 @@ def test_home():
         v = pg.shelves[0].tiles
         pg.sc.ensureWidgetVisible(v)
         QTest.qWait(60)
-        r = v.visualRect(v.m.index(0))
+        r = v.visualRect(v.m.index(1))
         QTest.mouseClick(v.viewport(), Qt.MouseButton.LeftButton, pos=v.d.play_at(r).toPoint())
-        assert len(got) == 2 and len(got[-1][0]) == len(v.m.items[0]["rows"]) and pg.stack.currentIndex() == 0
+        assert len(got) == 2 and len(got[-1][0]) == len(v.m.items[1]["rows"]) and pg.stack.currentIndex() == 0
         QTest.mouseClick(v.viewport(), Qt.MouseButton.LeftButton, pos=r.topLeft() + QPoint(40, 40))
-        assert pg.stack.currentIndex() == 1 and len(pg.table.m.rows) == len(v.m.items[0]["rows"]) and len(got) == 2
+        assert pg.stack.currentIndex() == 1 and len(pg.table.m.rows) == len(v.m.items[1]["rows"]) and len(got) == 2
         assert not W.grab().isNull()
         W.nav["home"].click()
         assert pg.stack.currentIndex() == 0
     finally:
         W.pl.replace = keep
         del W.pl.__dict__["replace"]
+    flow_checks(pg, rows)
     # velikosti
     hs = {}
     for k, *_x in home_page.VIEWS:

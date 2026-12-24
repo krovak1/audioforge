@@ -5,7 +5,7 @@ import time
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from . import autodj, lastfm, library, playlistio, radio, soundcloud, store, tags, webdav, workers
+from . import autodj, home, lastfm, library, playlistio, radio, soundcloud, store, tags, webdav, workers
 from .engine import Engine, Plan, Source
 from .i18n import tr as _
 from .streams import ffmpeg, split_title
@@ -28,6 +28,7 @@ class Player(QObject):
         self.items, self.current, self.state = [], None, "stopped"
         self.next_track, self.token, self.ptoken = None, 0, 0
         self.history, self.errors = [], 0
+        self.flow, self.filling = False, False  # Proud: fronta se sama prodlužuje
         self.cover, self.dj, self.dj_info = None, False, {}
         self.info, self.live = {}, ("", "")
         self.is_loved = False
@@ -68,8 +69,48 @@ class Player(QObject):
         else:
             self.reprepare()
 
+    def set_flow(self, on):
+        self.flow = on
+        store.put("flow", on, False)
+
+    def play_flow(self):
+        """Pustí Proud. Když už hraje, jen přepne pauzu."""
+        if self.flow and self.current is not None and self.index() >= 0:
+            return self.toggle()
+
+        def ok(ts):
+            if ts:
+                self.replace(ts, start=ts[0])
+                self.set_flow(True)
+                self.changed.emit()
+            else:
+                self.toast.emit(_("Proud potřebuje v knihovně hudbu s vyplněným interpretem a názvem."))
+        workers.run(lambda: home.flow([], 25), ok, lambda e: self.toast.emit(str(e)), pool="home")
+
+    def _fill(self):
+        """Proudu dochází skladby: přidat další a dávno zahrané zahodit."""
+        i = self.index()
+        if not self.flow or self.filling or i < 0 or len(self.items) - i > 6:
+            return
+        self.filling, items = True, self.items
+        last = list(items)
+
+        def ok(ts):
+            self.filling = False
+            if not self.flow or self.items is not items or not ts:
+                return
+            self.add(ts)
+            i = self.index()
+            if i > 60:
+                self.remove(self.items[:i - 40])
+
+        def bad(_e):
+            self.filling = False
+        workers.run(lambda: home.flow(last, 15), ok, bad, pool="home")
+
     def replace(self, tracks, play=True, start=None):
         tracks = list(tracks)
+        self.set_flow(False)
         self.items = tracks
         self.history.clear()
         self.listChanged.emit()
@@ -82,6 +123,8 @@ class Player(QObject):
     def remove(self, tracks):
         ids = {id(t) for t in tracks}
         self.items = [t for t in self.items if id(t) not in ids]
+        if not self.items:
+            self.set_flow(False)
         self.listChanged.emit()
         self.reprepare()
 
@@ -220,13 +263,15 @@ class Player(QObject):
         if not self.items:
             return None
         rep, i = store.get("repeat"), self.index()
+        if self.flow and rep == "all":      # Proud nekončí, není co opakovat
+            rep = "off"
         if rep == "one" and not manual and i >= 0:
             return self.current
         if self.dj and store.get("dj")["smart"] and self.current is not None and not manual:
             n = self._smart_next()
             if n is not None:
                 return n
-        if store.get("shuffle") and len(self.items) > 1:
+        if store.get("shuffle") and len(self.items) > 1 and not self.flow:
             played = {id(t) for t in self.history} | {id(self.current)}
             left = [t for t in self.items if id(t) not in played]
             if left:
@@ -256,6 +301,9 @@ class Player(QObject):
         if self._mixing_live():
             return
         n = self.next_track if self.next_track in self.items else self.pick_next(True)
+        c = self.current
+        if self.flow and c is not None and c.duration and self.state != "stopped" and self.position() < c.duration * .4:
+            home.skipped(c, 1)
         if n:
             self.play(n)
 
@@ -296,12 +344,15 @@ class Player(QObject):
             workers.run(lambda: radio.click(t.genre[3:]))
         if self.dj:
             QTimer.singleShot(300, self.reprepare)
+        self._fill()
 
     def _advanced(self, t):
         if self.current is not None:
             if self.current.kind == "file":
                 p = self.current.path
                 workers.run(lambda: library.played(p), pool="serial")
+            if self.flow:
+                home.skipped(self.current, -.5)
             self.history.append(self.current)
         self.token += 1
         self._set_current(t)
@@ -312,6 +363,8 @@ class Player(QObject):
             return
         if t.kind == "file":
             workers.run(lambda: library.played(t.path), pool="serial")
+        if self.flow:
+            home.skipped(t, -.5)
         n = self.pick_next()
         if n and self.current is t:
             self.play(n)
@@ -577,6 +630,7 @@ class Player(QObject):
         if 0 <= i < len(self.items):
             self.current = self.items[i]
             self._load_cover(self.current)
+            self.flow = store.get("flow")
         self.listChanged.emit()
         self.changed.emit()
 

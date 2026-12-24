@@ -14,7 +14,7 @@ Přehrávač hudby a internetových rádií pro Linux a Windows 10/11. Modernizo
 - **Playlisty:** kolik chcete, M3U/M3U8/PLS, přetahování, řazení, hledání, duplicity.
 - **Knihovna podle ID3:** interpreti, alba, žánry, hledání bez háčků; editor značek včetně obalu a hromadných úprav.
 - **Rádia celého světa:** filtry podle země, žánru, jazyka, formátu a kvality, řazení, oblíbené, vlastní stanice.
-- **Domů:** náhodné album a playlist, Daily Mix a řady s obaly z vaší knihovny.
+- **Domů:** náhodné album a playlist, Proud (hudba podle vás, která nekončí), Daily Mix a řady s obaly z vaší knihovny.
 - **Texty skladeb:** běží s hudbou, klepnutí na řádek přetočí skladbu. Z `.lrc`, ze značek nebo z LRCLIB; jdou posunout, vyměnit a uložit.
 - **Rozpoznávání hudby:** doplní chybějící značky a obal podle zvuku (AcoustID) nebo podle názvu souboru (MusicBrainz).
 - **Nahrávání rádia do MP3:** rozdělí skladby, vyplní ID3 a běží i při poslechu něčeho jiného.

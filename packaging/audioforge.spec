@@ -1,5 +1,5 @@
 Name:           audioforge
-Version:        1.1.0
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        AudioForge – přehrávač hudby a internetových rádií
 License:        GPL-3.0-or-later
@@ -35,6 +35,9 @@ gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
 update-desktop-database -q 2>/dev/null || :
 
 %changelog
+* Thu Dec 24 2026 Marek Chromý <marekchromy@seznam.cz> - 1.2.0-1
+- Proud, Daily Mixy podle stylu a období
+
 * Wed Dec 23 2026 Marek Chromý <marekchromy@seznam.cz> - 1.1.0-1
 - Karta Domů: náhodné album a playlist, Daily Mix
 

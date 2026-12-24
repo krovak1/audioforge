@@ -1,11 +1,12 @@
-"""Karta Domů: náhodné album, náhodný playlist, Daily Mix a řady s obaly (podle Kinosálu)."""
+"""Karta Domů: náhodné album, náhodný playlist, Proud, Daily Mix a řady s obaly (podle Kinosálu)."""
 import hashlib
+import math
 import os
 import random
 from collections import OrderedDict
 
 from PyQt6.QtCore import QAbstractListModel, QModelIndex, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPixmap, QPolygonF
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QListView, QListWidget, QListWidgetItem,
                              QScrollArea, QSizePolicy, QStackedWidget, QStyledItemDelegate, QVBoxLayout, QWidget)
 
@@ -69,6 +70,26 @@ class Covers:
 COVERS = Covers()
 
 
+def paint_flow(p, r):
+    """Obrázek Proudu: vlny, které se slévají do jedné. Stejný jako v AudioForge pro Android."""
+    g = QLinearGradient(QPointF(r.topLeft()), QPointF(r.bottomRight()))
+    for x, c in ((0, "#4f46e5"), (.5, "#0ea5e9"), (1, "#14b8a6")):
+        g.setColorAt(x, QColor(c))
+    p.fillRect(r, g)
+    w, h = r.width(), r.height()
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for k in range(-2, 3):
+        path = QPainterPath()
+        for s in range(49):
+            x = s / 48
+            o = (1 - x) ** 2                # vlevo rozevřené, vpravo jedna vlna
+            y = .5 + k * .13 * o + .13 * math.sin(x * 1.6 * math.pi + k * .55 * o) * (.55 + .45 * x)
+            pt = QPointF(r.x() + (x * 1.06 - .03) * w, r.y() + y * h)
+            path.lineTo(pt) if s else path.moveTo(pt)
+        p.setPen(QPen(QColor(255, 255, 255, (255, 170, 105)[abs(k)]), h * (.026 if k else .05), cap=Qt.PenCapStyle.RoundCap))
+        p.drawPath(path)
+
+
 def paint_cover(p, r, it, ready, radius=11, strip=True):
     """Jeden obal, čtyři obaly, nebo barevný čtverec s iniciálami."""
     p.save()
@@ -76,6 +97,10 @@ def paint_cover(p, r, it, ready, radius=11, strip=True):
     path = QPainterPath()
     path.addRoundedRect(QRectF(r), radius, radius)
     p.setClipPath(path)
+    if it["kind"] == "flow":
+        paint_flow(p, r)
+        p.restore()
+        return
     pms = [COVERS.get(c, ready) for c in it["covers"]]
     h = hue(it["title"] + it["kind"])
     g = QLinearGradient(QPointF(r.topLeft()), QPointF(r.bottomRight()))
@@ -111,7 +136,7 @@ def paint_cover(p, r, it, ready, radius=11, strip=True):
     p.restore()
 
 
-def play_mark(p, c, rad, hot=True):
+def play_mark(p, c, rad, hot=True, pause=False):
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setPen(Qt.PenStyle.NoPen)
@@ -119,7 +144,11 @@ def play_mark(p, c, rad, hot=True):
     p.drawEllipse(c, rad, rad)
     p.setBrush(QColor(theme.on_accent() if hot else "#ffffff"))
     s = rad * .46
-    p.drawPolygon(QPolygonF([QPointF(c.x() - s * .7, c.y() - s), QPointF(c.x() - s * .7, c.y() + s), QPointF(c.x() + s, c.y())]))
+    if pause:
+        for x in (-.8, .2):
+            p.drawRect(QRectF(c.x() + x * s, c.y() - s, s * .6, 2 * s))
+    else:
+        p.drawPolygon(QPolygonF([QPointF(c.x() - s * .7, c.y() - s), QPointF(c.x() - s * .7, c.y() + s), QPointF(c.x() + s, c.y())]))
     p.restore()
 
 
@@ -195,13 +224,14 @@ class TileDelegate(QStyledItemDelegate):
             p.setBrush(QColor(T["hover"]))
             p.drawRoundedRect(QRectF(o.rect), 10 if self.rows else 13, 10 if self.rows else 13)
         paint_cover(p, c, it, v.repaint_soon, 5 if self.mode == "compact" else 8 if self.size < 110 else 11, self.size >= 100)
-        if hover:
-            play_mark(p, self.play_at(o.rect), self.mark)
+        on = it["kind"] == "flow" and v.flowing()
+        if hover or on:
+            play_mark(p, self.play_at(o.rect), self.mark, pause=on)
         if self.rows:
             x, w = c.right() + 12, 92
             ts = it.get("tracks") or it["rows"]
-            info = fmt(sum(t.duration or 0 for t in ts))
-            if self.mode == "list" and it["kind"] != "song":
+            info = fmt(sum(t.duration or 0 for t in ts)) if ts else ""
+            if self.mode == "list" and ts and it["kind"] != "song":
                 info, w = f"{len(ts)} {plural(len(ts))} · {info}", 170
             room = o.rect.right() - 12 - w - x
             self.text(p, QRect(o.rect.right() - 12 - w, o.rect.y(), w, o.rect.height()), info, T["muted"], 12, right=True)
@@ -226,6 +256,7 @@ class Tiles(QListView):
         super().__init__()
         self.setObjectName("Shelf")
         self.over = -1
+        self.flowing = lambda: False        # hraje právě Proud
         self.m, self.d = TileModel(), TileDelegate(self)
         self.setModel(self.m)
         self.setItemDelegate(self.d)
@@ -278,7 +309,7 @@ class Tiles(QListView):
         if e.button() == Qt.MouseButton.LeftButton and i.isValid():
             d = e.position() - self.d.play_at(self.visualRect(i))
             it = self.m.items[i.row()]
-            (self.played if d.x() ** 2 + d.y() ** 2 <= 22 ** 2 or it["kind"] == "song" else self.opened).emit(it)
+            (self.played if d.x() ** 2 + d.y() ** 2 <= 22 ** 2 or it["kind"] in ("song", "flow") else self.opened).emit(it)
 
     def contextMenuEvent(self, e):
         i = self.indexAt(e.pos())
@@ -326,6 +357,7 @@ class Shelf(QWidget):
         self.whole = False
         self.more = button("", None, self.toggle, "Ghost")
         v.addLayout(Flow(self.more))
+        self.tiles.flowing = lambda: page.pl.flow and page.pl.state in ("playing", "buffering")
         self.tiles.opened.connect(page.open)
         self.tiles.played.connect(page.play)
         self.tiles.menu.connect(page.menu)
@@ -514,11 +546,18 @@ class HomePage(Page):
         self.stack.addWidget(d)
         self.it = None
         self.pl.changed.connect(self.on_track)
+        self.pl.stateChanged.connect(lambda _s: self.repaint_flow())
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.midnight)
         self.clock.start(60_000)
 
+    def repaint_flow(self):
+        for s in self.shelves:
+            if s.sid == "daily":
+                s.tiles.viewport().update()
+
     def on_track(self):
+        self.repaint_flow()
         self.table.m.set_now(self.pl.current)
         self.stale = True           # „Naposledy hrané“ se přečte při příštím otevření
 
@@ -569,7 +608,8 @@ class HomePage(Page):
         self.stale, self.day = False, datetime.date.today()
         self.gen += 1
         gen, seed = self.gen, self.seed
-        text = {"various": _("Různí interpreti"), "mix": _("{n} namátkou")}
+        text = {"various": _("Různí interpreti"), "mix": _("{n} namátkou"), "styles": self.style_names(),
+                "flow": _("Proud"), "flow_sub": _("Hudba podle vás, která nekončí")}
 
         def done(d):
             if gen == self.gen:
@@ -614,6 +654,10 @@ class HomePage(Page):
         QTimer.singleShot(0, restore)
 
     @staticmethod
+    def style_names():
+        return {k: _(n) for k, n in home.STYLE_NAMES.items()}
+
+    @staticmethod
     def _key(hero):
         return hero.it["key"] if hero.it else None
 
@@ -624,13 +668,15 @@ class HomePage(Page):
     def new_playlist(self):
         if self.data:
             self.playlist.set(home.random_playlist(self.data["rows"], self.data["lists"], random, _("Od všeho něco"),
-                                                   self._key(self.playlist)) or self.playlist.it)
+                                                   self._key(self.playlist), self.style_names()) or self.playlist.it)
 
     # --- co jde s výběrem dělat ---
     def tracks(self, it):
         return [tags.Track.from_dict(t.to_dict()) for t in it["tracks"]] if it.get("tracks") else home.tracks(it["rows"])
 
     def play(self, it):
+        if it["kind"] == "flow":
+            return self.pl.play_flow()
         self.pl.replace(self.tracks(it))
         self.app.toast(_("Hraje: {n}").format(n=it["title"]))
 
@@ -640,9 +686,13 @@ class HomePage(Page):
         self.pl.replace(ts)
 
     def menu(self, it, pos):
+        if it["kind"] == "flow":
+            return
         self.app.track_menu(self.tracks(it), pos, "library")
 
     def open(self, it):
+        if it["kind"] == "flow":
+            return self.play(it)
         self.it = it
         ts = self.tracks(it)
         self.dcover.set(it)

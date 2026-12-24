@@ -149,27 +149,118 @@ def decade_name(d):
     return f"{d}–{d + 9}"
 
 
-def _make_daily(rows, day, now):
-    rng, pool = random.Random(day), songs(rows)
-    themes = [(n, rs) for _k, (n, rs) in sorted(genres(pool).items()) if variety(rs) >= MIN_MIX]
-    # oblíbené žánry mají větší šanci, ale každý den to vyjde jinak
-    themes.sort(key=lambda t: rng.random() ** (1 / sum(1 + 2 * min(r.plays or 0, 20) for r in t[1]) ** .5), reverse=True)
-    rest = [(decade_name(d), rs) for d, rs in sorted(decades(pool).items()) if variety(rs) >= MIN_MIX]
-    rng.shuffle(rest)
-    small = variety(pool) < MIN_MIX * 2
-    used, out = set(), []
-    for name, rs in themes + rest + [("", pool)] * MIXES:
-        if len(out) == MIXES:
-            break
-        free = [r for r in rs if r.path not in used]
-        if variety(free) >= MIN_MIX or small and not name and len(free) >= MIN_POOL:
-            m = pick(free, MIX_LEN, rng, now, small)
-            used |= {r.path for r in m}
-            out.append({"name": name, "paths": [r.path for r in m]})
+# příbuzné žánry patří k sobě; rozhoduje první shoda, proto je Metal před Rockem a Taneční před Popem
+STYLES = [
+    ("kids", "child kids detsk pohad"), ("xmas", "christmas xmas vanoc koled"),
+    ("film", "classic klasi soundtrack score film opera baro symphon ost"), ("metal", "metal djent grindcore"),
+    ("calm", "ambient chill lounge downtempo relax meditat trip-hop"), ("rap", "hip-hop hiphop rap r&b rnb trap soul funk urban"),
+    ("dance", "dance euro house techno trance edm electro disco drum dnb hardstyle rave dubstep club bass breakbeat jungle hardcore tanec"),
+    ("reggae", "reggae ska latin salsa dub bachata"), ("jazz", "jazz blues swing bossa"),
+    ("folk", "folk country tramp bluegrass acoustic celtic singer pisnickar"), ("brass", "dechov lidov polka cimbal"),
+    ("rock", "rock punk grunge indie alternativ bigbit emo"), ("pop", "pop schlager chanson oldies")]
+STYLES = [(k, w.split()) for k, w in STYLES]
+STYLE_NAMES = {"kids": "Pro děti", "xmas": "Vánoce", "film": "Film a klasika", "metal": "Metal", "calm": "Klidná", "rap": "Hip-hop a R&B", "dance": "Taneční",
+               "reggae": "Reggae a latino", "jazz": "Jazz a blues", "folk": "Folk a country", "brass": "Dechovka a lidové", "rock": "Rock", "pop": "Pop", "oldies": "Oldies"}
+
+
+def style(genre):
+    """„Eurodance“, „Vocal Trance“ i „House“ jsou jeden styl. Neznámý žánr je styl sám pro sebe, prázdný nic."""
+    for g in re.split(r"[/;,|\\]", genre or ""):
+        k = fold(g.strip()).replace("hip hop", "hip-hop").replace("trip hop", "trip-hop")
+        if k in NOGENRE or k.isdigit():
+            continue
+        words = set(re.split(r"[ _-]", k))      # krátká slova jen celá: „rap“ není v „therapy“
+        return next((s for s, ws in STYLES if any((w in words or k == w or w == "pop" and k.endswith(w)) if len(w) <= 3 else w in k for w in ws)), k)
+    return ""
+
+
+def styles(rows):
+    """{cesta: styl}; chybí-li žánr, převezme se ten, který má interpret nejčastěji."""
+    memo, who, own = {}, defaultdict(Counter), {}
+    for r in rows:
+        if r.genre not in memo:
+            memo[r.genre] = style(r.genre)
+        own[r.path] = memo[r.genre]
+        if own[r.path]:
+            who[lead(r)][own[r.path]] += 1
+    return {r.path: own[r.path] or (who[lead(r)].most_common(1)[0][0] if lead(r) in who else "") for r in rows}
+
+
+def told(rows):
+    """Jen skladby, které mají v souboru vyplněného interpreta i název; ostatní do výběrů nepatří."""
+    return [r for r in songs(rows) if r.artist and r.title and not r.bare]
+
+
+def theme_name(style_, decade, names_=STYLE_NAMES):
+    """Styl z tabulky, nebo přímo žánr („genre:Eurodance“)."""
+    s = style_[6:] if style_.startswith("genre:") else names_.get(style_) or style_[:1].upper() + style_[1:]
+    return " · ".join(x for x in (s, decade_name(decade) if decade else "") if x)
+
+
+OLD = 1980          # starší pop a rock jsou Oldies
+
+
+def themes(pool):
+    """[(skupina, téma, desetiletí nebo 0, skladby)]: styl, jeho období, užší žánr (Eurodance v Taneční) a Oldies.
+    Skladby různých stylů se v jednom tématu nikdy nesejdou, jen Oldies berou starý pop i rock."""
+    st, g, out = styles(pool), defaultdict(list), []
+    old = [r for r in pool if (r.year or "").isdigit() and 1900 < int(r.year) < OLD and st[r.path] in ("pop", "rock", "")]
+    if variety(old) >= MIN_POOL:
+        out.append(("oldies", "oldies", 0, old))
+        gone = {r.path for r in old}
+        pool = [r for r in pool if r.path not in gone]
+    for r in pool:
+        g[st[r.path]].append(r)
+    for k, rs in sorted(g.items()):
+        dec = {d: x for d, x in sorted(decades(rs).items()) if variety(x) >= MIN_MIX}
+        out += [(k, k, d, x) for d, x in dec.items()]
+        if not k:
+            continue
+        rest = [r for r in rs if not (r.year or "").isdigit() or int(r.year) // 10 * 10 not in dec]
+        if variety(rest) >= MIN_POOL:
+            out.append((k, k, 0, rest))
+        for gk, (nm, x) in sorted(genres(rs).items()):
+            # „Rock“ ve stylu Rock není nic navíc; „Rock/Pop“ rozhodl už styl
+            if gk != k and fold(STYLE_NAMES.get(k, "")) != gk and style(nm) == k and len(x) < .9 * len(rs) and variety(x) >= MIN_MIX:
+                out.append((k, "genre:" + nm, 0, x))
     return out
 
 
-def daily(rows, today=None, now=None):
+def _make_daily(rows, day, now):
+    rng, pool = random.Random(day), told(rows)
+    # oblíbené styly mají větší šanci, ale každý den to vyjde jinak
+    th = sorted(themes(pool), key=lambda t: rng.random() ** (1 / sum(1 + 2 * min(r.plays or 0, 20) for r in t[3]) ** .5), reverse=True)
+    used, per, out = Counter(), Counter(), []
+
+    def take(rs, g, k, d, n=MIX_LEN, loose=False):
+        m = pick(rs, n, rng, now, loose)
+        used.update(r.path for r in m)
+        per[g] += 1
+        out.append((g, {"style": k, "decade": d, "paths": [r.path for r in m]}))
+    # nejdřív každý styl jednou, pak víckrát stejný styl s jinými skladbami, nakonec i menší výběry
+    for cap, least in ((1, MIN_MIX), (2, MIN_MIX), (MIXES, MIN_MIX), (MIXES, MIN_POOL)):
+        for g, k, d, rs in th:
+            free = [r for r in rs if not used[r.path]]
+            if len(out) < MIXES and per[g] < cap and variety(free) >= least:
+                take(free, g, k, d)
+    # pořád málo: stejný styl znovu, přednost mají skladby, které dnes ještě v žádném mixu nejsou
+    big = [t for t in th if variety(t[3]) >= MIN_MIX]
+    for i in range(MIXES - len(out) if big else 0):
+        g, k, d, rs = big[i % len(big)]
+        order = sorted(rs, key=lambda r: (used[r.path], rng.random()))
+        take(order[:max(60, len(order) // 2)], g, k, d, 30, True)
+    # hudba bez žánrů a roků nebo úplně malá knihovna: radši něco než nic
+    while not th and len(out) < MIXES:
+        free = [r for r in pool if not used[r.path]]
+        small = variety(free) < MIN_MIX
+        if small and len(free) < MIN_POOL:
+            break
+        take(free, "", "", 0, loose=small)
+    order = list(dict.fromkeys(g for g, _m in out))        # mixy stejného stylu vedle sebe
+    return [m for _g, m in sorted(out, key=lambda x: order.index(x[0]))]
+
+
+def daily(rows, today=None, now=None, names_=STYLE_NAMES):
     """Mixy na dnešek: přes den zůstávají stejné, o půlnoci se složí nové."""
     today = today or datetime.date.today().isoformat()
     f = os.path.join(store.data_dir(), "daily.json")
@@ -178,15 +269,103 @@ def daily(rows, today=None, now=None):
     by = {r.path: r for r in rows}
 
     def build():
-        return [(m["name"], [by[p] for p in m["paths"] if p in by]) for m in d.get("mixes", [])]
-    ms = build() if d.get("day") == today and d.get("v") == 2 else []
+        return [(theme_name(m["style"], m["decade"], names_), [by[p] for p in m["paths"] if p in by]) for m in d.get("mixes", [])]
+    ms = build() if d.get("day") == today and d.get("v") == 4 else []
     # složka s hudbou se mezitím změnila: mix, ze kterého zbylo málo, nemá cenu ukazovat
     if not ms or any(len(rs) < len(m["paths"]) * .7 for (_n, rs), m in zip(ms, d["mixes"])):
-        d = {"v": 2, "day": today, "mixes": _make_daily(rows, today, time.time() if now is None else now)}
+        d = {"v": 4, "day": today, "mixes": _make_daily(rows, today, time.time() if now is None else now)}
         store.write_json(f, d)
         ms = build()
     return [item("mix", f"daily{i}", f"Daily Mix {i}", " · ".join(x for x in (n, ", ".join(names(rs))) if x), rs, mosaic(rs))
             for i, (n, rs) in enumerate(ms, 1) if rs]
+
+
+# --- Proud: hudba podle posluchače, která nekončí ---
+def stream(rows, last, skips, n, rng, now):
+    """Dalších n skladeb Proudu za last (konec fronty). Vychází z oblíbených interpretů a stylů, nedávno hrané odloží,
+    přeskakované ubere a každou čtvrtou vybere z těch, které ještě nehrály. Styl drží několik skladeb za sebou."""
+    pool = told(rows)
+    st = styles(pool)
+    who, liked = Counter(), Counter()
+    for r in pool:
+        if r.plays:
+            who[lead(r)] += min(r.plays, 30)
+            liked[st[r.path]] += min(r.plays, 30)
+
+    def weight(r):
+        a, age = lead(r), now - (r.last or 0)
+        w = 1 + 2.4 * who[a] ** .5 + (.5 * liked[st[r.path]] ** .5 if st[r.path] else 0) + .3 * min(r.plays or 0, 20)
+        rest = 1 if not r.last else .01 if age < 14400 else .15 if age < 86400 else .5 if age < 7 * 86400 else 1.2
+        return w * rest * .5 ** min(skips.get(a, 0), 6)
+    used = {r.path for r in last}
+    had = {(lead(r), fold(r.title)) for r in last}
+    base = [(r, weight(r)) for r in pool if r.path not in used and (lead(r), fold(r.title)) not in had]
+    if len(base) > 2000:        # velká knihovna: stačí losovat z předvýběru
+        base.sort(key=lambda x: rng.random() ** (1 / x[1]), reverse=True)
+        base = base[:1600] + rng.sample([x for x in base[1600:] if not x[0].plays] or base[1600:], 200)
+    base = [(r, w, lead(r), fold(r.album), st[r.path], int(r.year) if (r.year or "").isdigit() else 0) for r, w in base]
+    by = {r.path: r for r in pool}
+    out = [by.get(r.path, r) for r in last[-8:]]
+    skip = len(out)
+    for i in range(n):
+        near = {lead(r) for r in out[-4:]}
+        disc = {fold(r.album) for r in out[-8:]} - {""}
+        cur = st.get(out[-1].path, "") if out else ""
+        year = int(out[-1].year) if out and (out[-1].year or "").isdigit() else 0
+        run = 0
+        for r in reversed(out):
+            if not cur or st.get(r.path) != cur:
+                break
+            run += 1
+
+        def draw(ok):
+            best, top = None, -1.0
+            for x in base:
+                r, w, a, al, s, y = x
+                if r.path in used or not ok(x) or (a, fold(r.title)) in had:
+                    continue
+                if cur:
+                    w *= (.02 if s == cur else 1) if run >= 6 else 1 if s == cur else .02
+                if year and y and abs(year - y) > 10:
+                    w *= .5
+                v = rng.random() ** (1 / w)
+                if v > top:
+                    best, top = r, v
+            return best
+
+        def other(x):
+            return x[2] not in near and x[3] not in disc
+        r = draw(lambda x: not x[0].plays and other(x) and (not cur or x[4] == cur)) if (skip + i) % 4 == 3 else None
+        r = r or draw(other) or draw(lambda x: not out or x[2] != lead(out[-1])) or draw(lambda x: True)
+        if r is None:
+            break
+        out.append(r)
+        used.add(r.path)
+        had.add((lead(r), fold(r.title)))
+    return out[skip:]
+
+
+def _skipfile():
+    return os.path.join(store.data_dir(), "flow.json")
+
+
+def skips():
+    d = store.read_json(_skipfile(), {})
+    return {k: float(v) for k, v in d.items() if isinstance(v, (int, float))} if isinstance(d, dict) else {}
+
+
+def skipped(t, by):
+    """Přeskočený interpret bude v Proudu řidší, doposlouchaný se zase vrací."""
+    d, k = skips(), lead(t)
+    v = min(6.0, max(0.0, d.get(k, 0) + by))
+    if v != d.get(k, 0):
+        d[k] = v
+        store.write_json(_skipfile(), {a: x for a, x in d.items() if x})
+
+
+def flow(last, n):
+    """Další skladby pro přehrávač; volat z pracovního vlákna."""
+    return tracks(stream(load(), last, skips(), n, random.Random(), time.time()))
 
 
 def saved(rows, folder):
@@ -209,14 +388,13 @@ def saved(rows, folder):
     return out
 
 
-def random_playlist(rows, lists, rng, anything, avoid=None):
-    """Uložený playlist, nebo namátkou složený z jednoho žánru, desetiletí či ze všeho. avoid: co je vidět teď."""
-    pool = songs(rows)
+def random_playlist(rows, lists, rng, anything, avoid=None, names_=STYLE_NAMES):
+    """Uložený playlist, nebo namátkou složený z jednoho stylu a období; ze všeho, jen když to jinak nejde. avoid: co je vidět teď."""
+    pool = told(rows)
     lists = [x for x in lists if x["key"] != avoid]
-    g = [(n, rs) for _k, (n, rs) in sorted(genres(pool).items()) if variety(rs) >= MIN_MIX]
-    d = [(decade_name(k), rs) for k, rs in sorted(decades(pool).items()) if variety(rs) >= MIN_MIX]
-    g, d, rest = ([t for t in x if "random:" + t[0] != avoid] for x in (g, d, [(anything, pool)] if pool else []))
-    kinds = [lists] * min(2, len(lists)) + [g] * min(2, len(g)) + [x for x in (d, rest) if x]
+    th = [(theme_name(k, d, names_), rs) for _g, k, d, rs in themes(pool)]
+    g = [t for t in th or ([(anything, pool)] if pool else []) if "random:" + t[0] != avoid]
+    kinds = [lists] * min(2, len(lists)) + [g] * min(3, len(g))
     if not kinds:
         return None
     k = rng.choice(kinds)
@@ -252,6 +430,8 @@ def build(seed, folder, text):
     """Všechno pro kartu Domů. text: přeložené popisky. Volá se na pozadí."""
     rows = load()
     als = albums(rows, text["various"])
+    good = {r.path for r in told(rows)}
+    best = [a for a in als if any(r.path in good for r in a["rows"])] or als       # náhodně jen alba s vyplněnými značkami
     lists = saved(rows, folder)
     rng, now = random.Random(seed), time.time()
     out = []
@@ -261,13 +441,15 @@ def build(seed, folder, text):
             continue
         k, its, name = x["id"], [], None
         if k == "daily":
-            its = daily(rows)
+            its = daily(rows, names_=text["styles"])
+            if its:         # Proud stojí před Daily Mixy
+                its.insert(0, item("flow", "flow", text["flow"], text["flow_sub"], []))
         elif k == "recent":
             its = sorted((a for a in als if any(r.last for r in a["rows"])), key=lambda a: -max(r.last for r in a["rows"]))[:20]
         elif k == "added":
             its = sorted(als, key=lambda a: (-max(r.added for r in a["rows"]) // 86400, -max(r.mtime for r in a["rows"])))[:20]
         elif k == "random":
-            big = [a for a in als if len(a["rows"]) >= 4] or als
+            big = [a for a in best if len(a["rows"]) >= 4] or best
             its = rng.sample(big, min(20, len(big)))
         elif k == "saved":
             its = lists
@@ -294,4 +476,4 @@ def build(seed, folder, text):
             continue
         if its:
             out.append((k, name, its))
-    return {"rows": rows, "albums": als, "lists": lists, "shelves": out}
+    return {"rows": rows, "albums": best, "lists": lists, "shelves": out}

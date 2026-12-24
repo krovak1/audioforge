@@ -1,5 +1,11 @@
 # Změny
 
+## 1.2.0 – 24. 12. 2026
+
+- **Proud** na kartě Domů, první v řadě Daily Mix: hudba podle vás, která nekončí. Vychází z interpretů a stylů, které posloucháte, přimíchává skladby, které ještě nehrály, a co přeskočíte, bude hrát méně.
+- **Daily Mixy** jsou pořád šest a každý drží jeden styl: podle období („Rock · 1990–1999“), užšího žánru („Eurodance“) nebo Oldies. Stejný styl může být i ve více mixech, pokaždé s jinými skladbami. Skladby bez žánru se zařadí podle interpreta, stejně se skládá i náhodný playlist.
+- Do náhodných výběrů, Daily Mixů a Proudu jdou jen skladby s vyplněným interpretem a názvem v ID3.
+
 ## 1.1.0 – 23. 12. 2026
 
 - **Karta Domů:** náhodné album, náhodný playlist, šest Daily Mixů a řady s obaly (naposledy hrané, nově přidané, náhodný výběr, moje playlisty). Vše z místní knihovny. Řady jdou skrýt, přeskládat a přidat vlastní podle žánru.
