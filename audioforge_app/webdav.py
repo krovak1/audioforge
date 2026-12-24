@@ -265,6 +265,57 @@ def local_url(path):
     return f"http://127.0.0.1:{_srv.server_port}/{_token}/{cid}/{urllib.parse.quote(p.lstrip('/'))}"
 
 
+# --- historie poslechu: jediné, co program do cloudu zapisuje, v nastavení to jde vypnout ---
+def _history(acc, fn):
+    from . import onedrive
+    try:
+        return fn(onedrive)
+    except onedrive.OneDriveError as e:
+        raise DavError(str(e)) from e
+    except urllib.error.HTTPError as e:
+        raise DavError("auth" if e.code in (401, 403) else f"HTTP {e.code}") from e
+    except OSError as e:
+        raise DavError(str(getattr(e, "reason", e))) from e
+
+
+def history_list(acc):
+    """[(jméno, velikost)]; složku případně založí."""
+    from .history import DIR
+
+    def go(od):
+        if acc.get("type") == "onedrive":
+            return od.app_list(acc)
+        try:
+            _req(acc, f"/{DIR}/", "MKCOL").close()
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise
+            e.close()           # 405: složka už existuje
+        return [(n, size) for n, _p, isdir, size in listdir(acc, "/" + DIR) if not isdir]
+    return _history(acc, go)
+
+
+def history_put(acc, name, data):
+    from .history import DIR
+
+    def go(od):
+        if acc.get("type") == "onedrive":
+            return od.app_put(acc, name, data)
+        return _req(acc, f"/{DIR}/{name}", "PUT", {"Content-Type": "application/json"}, data).close()
+    _history(acc, go)
+
+
+def history_get(acc, name):
+    from .history import DIR
+
+    def go(od):
+        if acc.get("type") == "onedrive":
+            return od.app_get(acc, name)
+        with _req(acc, f"/{DIR}/{name}") as r:
+            return r.read(20_000_000)
+    return _history(acc, go)
+
+
 def add_account(name, url, user, password):
     acc = {"id": secrets.token_hex(4), "name": name, "url": url.rstrip("/") + "/", "user": user}
     listdir(acc, "/", password)         # vyhodí DavError, když přihlášení nesedí

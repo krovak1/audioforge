@@ -5,7 +5,7 @@ from PyQt6.QtMultimedia import QMediaDevices
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QScrollArea, QVBoxLayout,
                              QWidget)
 
-from . import store, theme
+from . import history, store, theme, webdav, workers
 from .dialogs import KeyDialog
 from .config import CHANNEL, REPO, VERSION
 from .i18n import tr as _
@@ -82,6 +82,20 @@ class SettingsPage(Page):
         check(b, _("Hledat texty na internetu (LRCLIB)"), "lyrics_net")
         b.addWidget(label(_("Nejdřív se použije soubor .lrc vedle skladby a text ve značkách. Do databáze se posílá jen interpret, "
                             "název, album a délka."), "Muted", True))
+        b = box(_("Měsíční a roční přehled"))
+        b.addWidget(label(_("Best of na kartě Domů se skládá z toho, co opravdu dohrajete. Aby byl na počítači i mobilu stejný, ukládá se historie do složky AudioForge "
+                            "ve vašem připojeném cloudu: jen interpret, název, album, počet přehrání a doba poslechu."), "Muted", True))
+        self.hist = QComboBox()
+        self.hist.setMinimumWidth(320)
+        self.hist.activated.connect(lambda _i: self.pick_history())
+        f = QFormLayout()
+        f.addRow(_("Historii ukládat"), self.hist)
+        b.addLayout(f)
+        self.hist_status = label("", "Muted", True)
+        self.hist_btn = button(_("Synchronizovat"), "update", self.sync_history)
+        b.addLayout(Flow(self.hist_btn))
+        b.addWidget(self.hist_status)
+        self.fill_history()
         b = box(_("Rozpoznávání hudby"))
         au = QCheckBox(_("Po načtení knihovny samo doplnit značky skladbám, které je nemají"))
         au.setChecked(store.get("acoustid")["auto"])
@@ -115,6 +129,43 @@ class SettingsPage(Page):
         a.addWidget(button("GitHub", "external", lambda: webbrowser.open(f"https://github.com/{REPO}")))
         v.addWidget(card(a))
         v.addStretch()
+
+    def shown(self):
+        self.fill_history()
+
+    def fill_history(self):
+        self.hist.clear()
+        for c in store.get("clouds"):
+            self.hist.addItem(f"{c['name']} ({c['user']})" if c["user"] else c["name"], c["id"])
+        self.hist.addItem(_("Jen v tomto počítači"), history.OFF)
+        at = history.target()
+        self.hist.setCurrentIndex(self.hist.findData(at["id"] if at else history.OFF))
+        self.hist_btn.setEnabled(at is not None)
+
+    def pick_history(self):
+        cid = self.hist.currentData()
+        acc = webdav.account(cid)
+        if acc is not None and acc.get("type") == "onedrive" and not acc.get("write"):
+            from . import onedrive          # jednou povolit vlastní složku aplikace
+            self.hist_status.setText(_("Dokončete přihlášení v prohlížeči…"))
+            workers.run(lambda: onedrive.connect(lambda u: self.app.call.emit(lambda: webbrowser.open(u)), old=acc),
+                        lambda _a: self.use_history(cid), self.history_failed, pool="login")
+        else:
+            self.use_history(cid)
+
+    def use_history(self, cid):
+        store.put("hist_acc", cid)
+        self.fill_history()
+        self.sync_history()
+
+    def history_failed(self, e):
+        self.fill_history()
+        m = str(e)
+        self.hist_status.setText(_("Přihlášení ke cloudu selhalo, připojte účet znovu.") if m == "auth" else "" if m == "cancel" else _("Synchronizace se nepovedla: {e}").format(e=m))
+
+    def sync_history(self):
+        self.hist_status.setText(_("Synchronizuji…"))
+        self.pl.sync_history(True, lambda r: self.hist_status.setText(_("Synchronizováno, zařízení: {n}").format(n=r[1]) if history.target() else ""), self.history_failed)
 
     def devices(self):
         self.dev.clear()

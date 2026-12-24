@@ -1,4 +1,4 @@
-"""OneDrive přes Microsoft Graph, jen pro čtení. Přihlášení proběhne v prohlížeči (PKCE). Bez Qt."""
+"""OneDrive přes Microsoft Graph, hudba jen pro čtení. Přihlášení proběhne v prohlížeči (PKCE). Bez Qt."""
 import base64
 import hashlib
 import http.server
@@ -18,6 +18,8 @@ CLIENT_ID = "e42f2a6e-a6ac-4eb8-8a51-2e8083291ecc"
 AUTHORITY = "https://login.microsoftonline.com/common/oauth2/v2.0"
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPES = "Files.Read offline_access"        # hudbu stačí číst, nic se na OneDrivu nemění
+SCOPES_W = "Files.Read Files.ReadWrite.AppFolder offline_access"     # navíc vlastní složka aplikace pro historii poslechu
+APPROOT = "/me/drive/special/approot"
 _lock = threading.RLock()
 _access, _links = {}, {}
 
@@ -68,8 +70,10 @@ class _Back(http.server.BaseHTTPRequestHandler):
         return None
 
 
-def connect(open_url, cancel=None, timeout=300):
-    """Přihlásí uživatele v prohlížeči a uloží účet. Vrací ho ve stejné podobě jako WebDAV."""
+def connect(open_url, cancel=None, timeout=300, old=None):
+    """Přihlásí uživatele v prohlížeči a uloží účet. Vrací ho ve stejné podobě jako WebDAV.
+    old: už připojený účet, kterému se jen přidá zápis do vlastní složky aplikace."""
+    scopes = SCOPES_W
     verifier, state = _b64(secrets.token_bytes(48)), _b64(secrets.token_bytes(16))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Back)
     srv.daemon_threads = True
@@ -79,7 +83,7 @@ def connect(open_url, cancel=None, timeout=300):
     try:
         open_url(AUTHORITY + "/authorize?" + urllib.parse.urlencode({
             "client_id": CLIENT_ID, "response_type": "code", "redirect_uri": redirect, "response_mode": "query",
-            "scope": SCOPES, "state": state, "code_challenge": _b64(hashlib.sha256(verifier.encode()).digest()),
+            "scope": scopes, "state": state, "code_challenge": _b64(hashlib.sha256(verifier.encode()).digest()),
             "code_challenge_method": "S256", "prompt": "select_account"}))
         end = time.monotonic() + timeout
         while not srv.done.wait(.3):
@@ -94,10 +98,15 @@ def connect(open_url, cancel=None, timeout=300):
         raise OneDriveError("Neplatná odpověď přihlášení")
     if "error" in q:
         raise OneDriveError(q.get("error_description") or q["error"])
-    acc = {"id": secrets.token_hex(4), "name": "OneDrive", "url": "", "user": "", "type": "onedrive"}
-    _keep(acc["id"], _post(AUTHORITY + "/token", {
-        "client_id": CLIENT_ID, "grant_type": "authorization_code", "code": q["code"], "redirect_uri": redirect,
-        "code_verifier": verifier, "scope": SCOPES}))
+    code = {"client_id": CLIENT_ID, "grant_type": "authorization_code", "code": q["code"], "redirect_uri": redirect,
+            "code_verifier": verifier, "scope": scopes}
+    if old:
+        _keep(old["id"], _post(AUTHORITY + "/token", code))
+        old["write"] = True
+        store.save()
+        return old
+    acc = {"id": secrets.token_hex(4), "name": "OneDrive", "url": "", "user": "", "type": "onedrive", "write": True}
+    _keep(acc["id"], _post(AUTHORITY + "/token", code))
     try:
         o = (_get(acc, "/me/drive?$select=owner").get("owner") or {}).get("user") or {}
         acc["user"] = o.get("displayName") or o.get("email") or "OneDrive"
@@ -123,8 +132,9 @@ def token(cid):
         rt = store.get_secret("od-" + cid)
         if not rt:
             raise OneDriveError("auth")
+        wide = any(c["id"] == cid and c.get("write") for c in store.get("clouds"))
         _keep(cid, _post(AUTHORITY + "/token", {"client_id": CLIENT_ID, "grant_type": "refresh_token",
-                                                "refresh_token": rt, "scope": SCOPES}))
+                                                "refresh_token": rt, "scope": SCOPES_W if wide else SCOPES}))
         return _access[cid][0]
 
 
@@ -175,6 +185,24 @@ def link(acc, path, fresh=False):
         raise OneDriveError("Soubor nejde stáhnout")
     _links[k] = (u, time.time() + 2400)
     return u
+
+
+def app_list(acc):
+    return [(i["name"], int(i.get("size") or 0)) for i in _get(acc, APPROOT + "/children?$top=200&$select=name,size,folder").get("value", []) if "folder" not in i]
+
+
+def app_put(acc, name, data):
+    req = urllib.request.Request(f"{GRAPH}{APPROOT}:/{name}:/content", data=data, method="PUT",
+                                 headers={"User-Agent": UA, "Content-Type": "application/json", "Authorization": "Bearer " + token(acc["id"])})
+    urllib.request.urlopen(req, timeout=30).close()
+
+
+def app_get(acc, name):
+    u = _get(acc, f"{APPROOT}:/{name}").get("@microsoft.graph.downloadUrl")
+    if not u:
+        raise OneDriveError("Soubor nejde stáhnout")
+    with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": UA}), timeout=30) as r:
+        return r.read(20_000_000)
 
 
 def forget(cid):

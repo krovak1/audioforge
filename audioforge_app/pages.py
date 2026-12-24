@@ -439,7 +439,7 @@ class CloudPage(Page):
             self.cb.addItem(f"{a['name']} – {a['user']}", a["id"])
         self.cb.setCurrentIndex(max(0, self.cb.findData(pick)) if self.cb.count() else -1)
         self.cb.setVisible(self.cb.count() > 0)
-        self.ls.empty = "" if self.cb.count() else _("Připojte OneDrive, pCloud nebo jiné úložiště a hudbu z něj přehrávejte bez stahování.")
+        self.ls.empty = "" if self.cb.count() else _("Připojte OneDrive, pCloud nebo jiné úložiště a hudbu z něj přehrávejte bez stahování.") + "\n" + _("Do složky AudioForge se tam ukládá jen historie poslechu, jde to vypnout v Nastavení.")
         self.ls.m.set([])
         self.done_first = False
 
@@ -463,6 +463,7 @@ class CloudPage(Page):
             self.fill(a["id"])
             self.go("/")
             self.app.toast(_("OneDrive je připojený: {n}").format(n=a["user"]))
+            self.pl.sync_history(True)
 
         def fail(e):
             if self.cancel is ev:
@@ -478,12 +479,14 @@ class CloudPage(Page):
         if d.exec() and d.acc:
             self.fill(d.acc["id"])
             self.go("/")
+            self.pl.sync_history(True)
 
     def remove(self):
         if self.cb.currentData() and ask(self, _("Odpojit účet {n}?").format(n=self.cb.currentText())):
             webdav.remove_account(self.cb.currentData())
             self.fill()
             self.shown()
+            self.pl.sync_history(True)
 
     def up(self):
         if self.path.strip("/"):

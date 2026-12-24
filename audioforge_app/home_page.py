@@ -10,7 +10,7 @@ from PyQt6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, 
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QListView, QListWidget, QListWidgetItem,
                              QScrollArea, QSizePolicy, QStackedWidget, QStyledItemDelegate, QVBoxLayout, QWidget)
 
-from . import home, playlistio, store, tags, theme, workers
+from . import history, home, playlistio, store, tags, theme, workers
 from .i18n import tr as _
 from .pages import Page, plural
 from .theme import T
@@ -123,7 +123,7 @@ def paint_cover(p, r, it, ready, radius=11, strip=True):
             p.setFont(f)
             p.setPen(QColor(255, 255, 255, 225))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, initials(it["title"]))
-    if strip and it["kind"] == "mix":   # pruh s názvem mixu přes obaly
+    if strip and it["kind"] in ("mix", "best"):   # pruh s názvem mixu přes obaly
         f = QFont(p.font())
         f.setPixelSize(max(10, r.height() // 11))
         f.setBold(True)
@@ -539,6 +539,13 @@ class HomePage(Page):
                          button("", "save", self.save, tip=_("Uložit jako playlist"))))
         h.addLayout(c, 1)
         v.addLayout(h)
+        self.recap = label("", "Muted", True)
+        self.recap.setTextFormat(Qt.TextFormat.RichText)
+        rc = QVBoxLayout()
+        rc.setContentsMargins(16, 12, 16, 12)
+        rc.addWidget(self.recap)
+        self.recap_card = card(rc)
+        v.addWidget(self.recap_card)
         self.table = TrackTable(["n", "title", "artist", "album", "duration"])
         self.table.play.connect(lambda t: self.pl.replace(self.table.m.rows, start=t))
         self.table.menu.connect(lambda ts, p: app.track_menu(ts, p, "library"))
@@ -547,6 +554,7 @@ class HomePage(Page):
         self.it = None
         self.pl.changed.connect(self.on_track)
         self.pl.stateChanged.connect(lambda _s: self.repaint_flow())
+        self.pl.historyChanged.connect(lambda other: self.dirty() if other else setattr(self, "stale", True))
         self.clock = QTimer(self)
         self.clock.timeout.connect(self.midnight)
         self.clock.start(60_000)
@@ -608,13 +616,14 @@ class HomePage(Page):
         self.stale, self.day = False, datetime.date.today()
         self.gen += 1
         gen, seed = self.gen, self.seed
-        text = {"various": _("Různí interpreti"), "mix": _("{n} namátkou"), "styles": self.style_names(),
+        text = {"various": _("Různí interpreti"), "mix": _("{n} namátkou"), "best": self.best_text(), "styles": self.style_names(),
                 "flow": _("Proud"), "flow_sub": _("Hudba podle vás, která nekončí")}
 
         def done(d):
             if gen == self.gen:
                 self.data = d
                 self.fill()
+                self.announce()
         workers.run(lambda: home.build(seed, playlist_dir(), text), done, lambda e: self.app.toast(str(e)), pool="home")
 
     def fill(self):
@@ -652,6 +661,19 @@ class HomePage(Page):
             for s in self.shelves:
                 s.tiles.horizontalScrollBar().setValue(side.get(s.sid, 0))
         QTimer.singleShot(0, restore)
+
+    @staticmethod
+    def best_text():
+        return {"best": "Best of {n}", "so_far": _("{n} zatím"), "months": [_(m) for m in history.MONTHS],
+                "info": _("{t} · {p} přehrání · interpretů: {a}")}
+
+    def announce(self):
+        """Nový měsíc nebo rok: jednou oznámit, že přehled vznikl."""
+        its = next((x for k, _n, x in self.data["shelves"] if k == "best"), [])
+        new = next((x for x in its if x["key"] != history.month() and x["key"].ljust(7, "~") > store.get("best_seen")), None)
+        if new:
+            store.put("best_seen", new["key"].ljust(7, "~"))
+            self.app.toast(_("Je tu {n}. Najdete ho na kartě Domů.").format(n=new["title"]))
 
     @staticmethod
     def style_names():
@@ -699,6 +721,13 @@ class HomePage(Page):
         self.dtitle.set(it["title"])
         self.dsub.set(it["sub"])
         self.dinfo.set(f"{len(ts)} {plural(len(ts))} · {fmt(sum(t.duration or 0 for t in ts))}")
+        self.recap_card.setVisible(it["kind"] == "best")
+        if it["kind"] == "best":
+            from html import escape
+            s = self.style_names().get(it["style"]) or it["style"]
+            who = " &nbsp;·&nbsp; ".join(f"{i}. <b>{escape(a)}</b> {n}×" for i, (a, n) in enumerate(it["artists"], 1))
+            self.recap.setText(f'<span style="color:{T["accent"]}"><b>{_("Přehled poslechu")}</b></span><br>{_("Nejhranější interpreti")}: {who}'
+                               + (f'<br>{_("Nejčastější styl")}: {escape(s)}' if s else ""))
         self.table.m.now = self.pl.current
         self.table.set(ts)
         self.table.setColumnHidden(0, it["kind"] != "album")      # v mixu čísla stop nic neříkají

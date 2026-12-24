@@ -412,7 +412,7 @@ def random_album(als, rng, avoid=None):
 
 
 # id řady, název, výchozí zapnuto
-SECTIONS = [("daily", "Daily Mix", True), ("recent", "Naposledy hrané", True), ("added", "Nově přidaná alba", True),
+SECTIONS = [("daily", "Daily Mix", True), ("best", "Best of", True), ("recent", "Naposledy hrané", True), ("added", "Nově přidaná alba", True),
             ("random", "Náhodný výběr alb", True), ("saved", "Moje playlisty", True), ("top_genres", "Nejčastější žánry (4 řady)", False),
             ("top", "Nejhranější skladby", False), ("forgotten", "Dlouho nehrané", False), ("decades", "Desetiletí", False)]
 
@@ -428,6 +428,7 @@ def layout():
 
 def build(seed, folder, text):
     """Všechno pro kartu Domů. text: přeložené popisky. Volá se na pozadí."""
+    from . import history
     rows = load()
     als = albums(rows, text["various"])
     good = {r.path for r in told(rows)}
@@ -444,6 +445,8 @@ def build(seed, folder, text):
             its = daily(rows, names_=text["styles"])
             if its:         # Proud stojí před Daily Mixy
                 its.insert(0, item("flow", "flow", text["flow"], text["flow_sub"], []))
+        elif k == "best":
+            its = history.recaps(history.data(), rows, text=text["best"])
         elif k == "recent":
             its = sorted((a for a in als if any(r.last for r in a["rows"])), key=lambda a: -max(r.last for r in a["rows"]))[:20]
         elif k == "added":

@@ -326,6 +326,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(2500, lambda: self.pages["lib"].scan(quiet=True))
         if lastfm.logged():
             QTimer.singleShot(4000, self.pl.flush_scrobbles)
+        QTimer.singleShot(6000, self.pl.sync_history)
 
     # --- vzhled ---
     def set_skin(self, sid, first=False):

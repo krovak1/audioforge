@@ -1,5 +1,10 @@
 # Změny
 
+## 1.3.0 – 24. 12. 2026
+
+- **Měsíční a roční přehled:** každý měsíc vznikne na kartě Domů „Best of“ minulého měsíce a každý rok „Best of“ minulého roku, s dobou poslechu a nejhranějšími interprety. Počítá se od téhle verze.
+- Historie poslechu se sama ukládá do připojeného cloudu (pCloud, OneDrive, WebDAV), takže je společná s AudioForge pro Android. V Nastavení jde změnit účet nebo ukládání vypnout.
+
 ## 1.2.0 – 24. 12. 2026
 
 - **Proud** na kartě Domů, první v řadě Daily Mix: hudba podle vás, která nekončí. Vychází z interpretů a stylů, které posloucháte, přimíchává skladby, které ještě nehrály, a co přeskočíte, bude hrát méně.

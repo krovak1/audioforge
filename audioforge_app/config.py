@@ -1,5 +1,5 @@
 """Konstanty aplikace."""
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 CHANNEL = ""          # u ostrého vydání nechat prázdné
 APP_NAME = "AudioForge"
 APP_ID = "audioforge"

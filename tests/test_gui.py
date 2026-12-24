@@ -18,7 +18,7 @@ app = QApplication([])
 app.setQuitOnLastWindowClosed(False)
 from audioforge_app import i18n, net, player, radio, skins, soundcloud, store, tags, theme, ui  # noqa: E402
 
-SAME = {"Daily Mix", "AcoustID…", "MusicBrainz…", "T", "#", "+ −", "Album", "Auto DJ", "Chillout", "Cloud", "Country", "Ctrl+W", "Dance", "F11", "Folk", "Hip hop",
+SAME = {"Daily Mix", "Best of", "AcoustID…", "MusicBrainz…", "T", "#", "+ −", "Album", "Auto DJ", "Chillout", "Cloud", "Country", "Ctrl+W", "Dance", "F11", "Folk", "Hip hop",
         "House", "J", "Jazz", "L", "M", "Metal", "Neon", "Nextcloud / ownCloud", "Oldies", "Playlist", "Pop", "Retro 97",
         "Rock", "S / R", "Q W E / I O P", "BPM", "Techno", "Text", "Z  X  C  V  B", "← →", "pCloud (USA)", "Crossfader", "Flanger", "{n} s"}
 
@@ -60,6 +60,8 @@ def test_translation():
         s |= {n for _k, n in lst}
     from audioforge_app import home
     from audioforge_app import home_page
+    from audioforge_app import history
+    s |= set(history.MONTHS)
     s |= {n for _k, n, _on in home.SECTIONS} | {v[1] for v in home_page.VIEWS} | set(home.STYLE_NAMES.values())
     s |= set(dialogs.IdentifyDialog.STAGES.values()) | set(dialogs.IdentifyDialog.COLS) - {""}
     s |= {x for p in settings_page.KEYS for x in p} | set(classic.ClassicWindow.TIPS.values())
@@ -435,6 +437,64 @@ def test_lyrics_scroll():
     assert v.y == 0                                                                 # rádio: délka není známá
 
 
+def best_checks(pg, rows):
+    """Měsíční a roční přehledy: skládání, řada na kartě Domů, detail a nastavení."""
+    from audioforge_app import history
+    S = history.Song
+    rs = [r for r in rows if r.artist][:30]
+    d = {"2026-12": [S(r.artist, r.title, r.album, 20 - i, 100) for i, r in enumerate(rs[:10])] + [S(rs[3].artist, rs[3].title.upper(), "", 50, 100)],
+         "2026-11": [S(r.artist, r.title, r.album, 2, 100) for r in rs[10:20]], "2027-01": [S(r.artist, r.title, r.album, 1, 100) for r in rs[20:26]],
+         "2026-10": [S("Neznámý", f"X{i}", "", 5, 100) for i in range(9)], "2028-01": []}
+    b = history.recaps(d, rows, "2027-01")
+    assert [x["title"] for x in b] == ["Leden 2027 zatím", "Best of 2026", "Best of prosinec 2026", "Best of listopad 2026"], [x["title"] for x in b]
+    assert b[2]["rows"][0].path == rs[3].path and b[2]["counts"][0] == 67 and len(b[2]["rows"]) == 10
+    assert b[1]["plays"] == b[2]["plays"] + b[3]["plays"] + 45 and history.hours(43500) == "12 h 5 min"
+    assert [r.path for r in b[1]["rows"]][:1] == [rs[3].path]
+    # poslech se počítá jen u toho, co opravdu hrálo
+    pl, t = W.pl, home_tracks(rs[:1])[0]
+    pl._set_current(t)
+    pl.state, pos, pl.position = "playing", pl.position, lambda: 150.0
+    try:
+        for _i in range(30):
+            pl._last = (time.monotonic() - 1, 0)
+            pl._second()
+    finally:
+        del pl.__dict__["position"]
+        pl.state = "stopped"
+    m = history.month()
+    wait(lambda: history.data().get(m))
+    pl._note()
+    wait(lambda: history.data()[m][0].sec >= 28)
+    assert history.data()[m][0][:2] == (t.artist, t.title) and history.data()[m][0].n == 1
+    for r in rs[1:12]:
+        history.add(home_tracks([r])[0], 1, 60)
+    pg.dirty()
+    wait(lambda: [s.sid for s in pg.shelves][:2] == ["daily", "best"])
+    it = pg.shelves[1].tiles.m.items[0]
+    assert it["title"].endswith("zatím") and len(it["rows"]) == 12
+    pg.open(it)
+    assert pg.recap_card.isVisible() and "Interpret 0" in pg.recap.text() and len(pg.table.m.rows) == 12 and not W.grab().isNull()
+    pg.back()
+    pg.open(pg.shelves[0].tiles.m.items[1])
+    assert not pg.recap_card.isVisible()
+    pg.back()
+    st = W.pages["set"]
+    st.shown()
+    assert st.hist.currentData() == history.OFF and not st.hist_btn.isEnabled()
+    for f in os.listdir(history.folder()):
+        os.remove(os.path.join(history.folder(), f))
+    history.reset()
+    pg.dirty()
+    wait(lambda: pg.shelves and "best" not in [s.sid for s in pg.shelves])
+    pl.current = None
+    pl.history.clear()
+
+
+def home_tracks(rows):
+    from audioforge_app import home
+    return home.tracks(rows)
+
+
 def flow_checks(pg, rows):
     """Proud: výběr, dlaždice, prodlužování fronty a přeskakování."""
     from audioforge_app import home
@@ -600,6 +660,7 @@ def test_home():
         W.pl.replace = keep
         del W.pl.__dict__["replace"]
     flow_checks(pg, rows)
+    best_checks(pg, rows)
     # velikosti
     hs = {}
     for k, *_x in home_page.VIEWS:

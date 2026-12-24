@@ -16,7 +16,7 @@ DEFAULTS = {
     "radio_fav": [], "radio_logos": True, "radio_filter": {}, "record_dir": "",
     "lastfm": {"key": "", "secret": "", "session": "", "user": "", "scrobble": True, "radio": False},
     "acoustid": {"app": "", "user": "", "auto": False, "cover": True},
-    "flow": False, "home": [], "home_view": "grid", "lyrics_net": True, "lyrics_size": 100,
+    "flow": False, "hist_id": "", "hist_acc": "", "hist_used": "", "hist_dirty": [], "best_seen": "", "home": [], "home_view": "grid", "lyrics_net": True, "lyrics_size": 100,
     "clouds": [], "dj": {"style": "auto", "beats": 16, "limit": 8, "play": 0, "smart": False, "phones": "", "sharp": True}, "last_index": -1, "last_pos": 0.0,
 }
 _cfg = None

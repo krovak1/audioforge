@@ -109,6 +109,24 @@ def make_dav(root, user="u", pw="h€slo", prefix="/dav"):
             self.end_headers()
             self.wfile.write(b)
 
+        def do_MKCOL(self):
+            p = self.file()
+            if p is None:
+                return
+            self.send_response(405 if os.path.isdir(p) else 201)
+            os.makedirs(p, exist_ok=True)
+            self.end_headers()
+
+        def do_PUT(self):
+            b = self.rfile.read(int(self.headers["Content-Length"]))
+            p = self.file()
+            if p is None:
+                return
+            with open(p, "wb") as f:
+                f.write(b)
+            self.send_response(201)
+            self.end_headers()
+
         def do_GET(self):
             p = self.file()
             if p is None:
@@ -163,12 +181,63 @@ def test_webdav():
     assert not store.get_secret("dav-" + acc["id"])
 
 
+def test_history():
+    """Dvě zařízení si přes cloud vymění historii, každé píše jen svůj soubor."""
+    import datetime
+    import json
+    from audioforge_app import history
+    now = datetime.date.today()
+    m, y = f"{now:%Y-%m}", f"{now:%Y}"
+    root = os.path.join(TMP, "dav2")
+    os.makedirs(root, exist_ok=True)
+    port, _seen = make_dav(root)
+    acc = webdav.add_account("x", f"http://127.0.0.1:{port}/dav", "u", "h€slo")
+    history.reset()
+    t = tags.Track(path="/a.mp3", title="Pí", artist="Já", album="Čísla", duration=200)
+    history.add(t, 0, 50)                       # nezapočítaná se nezapíše
+    assert history.data() == {}
+    history.add(t, 1, 110)
+    history.add(t, 0, 90)
+    history.add(tags.Track(path="http://x", title="R", artist="R", kind="radio"), 1, 10)
+    assert history.data() == {m: [history.Song("Já", "Pí", "Čísla", 1, 200)]}
+    history.reset()                             # nové spuštění programu
+    assert history.data()[m][0].sec == 200
+    assert history.target() is acc and history.due()          # připojený cloud se použije sám
+    store.get("clouds").append({"id": "p", "name": "pCloud", "url": "https://ewebdav.pcloud.com/", "user": "x"})
+    assert history.target()["id"] == "p"
+    store.get("clouds").pop()
+    store.get("clouds").append({"id": "o", "name": "OneDrive", "url": "", "user": "x", "type": "onedrive"})
+    assert history.target() is acc                              # starší přihlášení k OneDrivu zápis nedovoluje
+    store.get("clouds")[-1]["write"] = True
+    assert history.target()["id"] == "o"
+    store.get("clouds").pop()
+    phone = f"historie-telefon1-{y}.json"
+    os.makedirs(os.path.join(root, "AudioForge"))
+    with open(os.path.join(root, "AudioForge", phone), "w", encoding="utf-8") as f:
+        json.dump({"v": 1, "device": "Telefon", "months": {m: [["JÁ feat. Host", "pi", "", 4, 700], ["Ona", "Dva", "", 2, 300]]}}, f)
+    with open(os.path.join(root, "AudioForge", f"historie-rozbite1-{int(y) - 3}.json"), "w") as f:
+        f.write('{"months": {"2020-01": 5}}')
+    assert history.sync() == (True, 2) and history.sync() == (False, 2)                 # poškozený cizí soubor ostatní nezdrží
+    mine = [f for f in os.listdir(os.path.join(root, "AudioForge")) if history.device() in f]
+    assert mine == [f"historie-{history.device()}-{y}.json"] and not store.get("hist_dirty")
+    got = {s.title.lower(): (s.n, s.sec) for s in history.merge(history.data()[m])}
+    assert got == {"pi": (5, 900), "dva": (2, 300)}, got
+    n = os.path.getmtime(os.path.join(root, "AudioForge", mine[0]))
+    history.sync()
+    assert os.path.getmtime(os.path.join(root, "AudioForge", mine[0])) == n             # beze změny se nic nenahrává
+    store.put("hist_acc", history.OFF)
+    assert history.sync() == (True, 1) and len(history.data()[m]) == 1 and history.sync() == (False, 1)      # vypnutím zmizí cizí data
+    store.put("hist_acc", "")
+    webdav.remove_account(acc["id"])
+
+
 def test_onedrive():
     from audioforge_app import onedrive
     import hashlib
     import json
     root = os.path.join(TMP, "dav")
-    st = {"n": 0, "expired": False, "auth": []}
+    st = {"n": 0, "expired": False, "auth": [], "write": False}
+    app = {}
 
     class H(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -192,6 +261,12 @@ def test_onedrive():
             st["n"] += 1
             return self.out({"access_token": f"at{st['n']}", "refresh_token": f"rt{st['n']}", "expires_in": 3600})
 
+        def do_PUT(self):
+            b = self.rfile.read(int(self.headers["Content-Length"]))
+            assert self.headers["Authorization"] == f"Bearer at{st['n']}"
+            app[urllib.parse.unquote(self.path).split(":/")[1].rstrip(":")] = b
+            self.out({}, 201)
+
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
             p = urllib.parse.unquote(u.path)
@@ -214,6 +289,12 @@ def test_onedrive():
                 return self.out({}, 401)
             if p == "/me/drive":
                 return self.out({"owner": {"user": {"displayName": "Marek"}}})
+            if p.startswith("/me/drive/special/approot"):
+                f = p.partition(":/")[2]
+                if not f:
+                    return self.out({"value": [{"name": n, "size": len(b)} for n, b in app.items()]})
+                open(os.path.join(root, f), "wb").write(app[f])
+                return self.out({"@microsoft.graph.downloadUrl": f"http://127.0.0.1:{self.server.server_port}/dl/{f}"})
             rel = p[len("/me/drive/root"):].strip(":/")
             if rel.endswith("children"):
                 rel = rel[:-len("children")].strip(":/")
@@ -226,7 +307,7 @@ def test_onedrive():
 
     def browser(url):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
-        assert q["scope"] == "Files.Read offline_access" and "Write" not in url
+        assert q["scope"] == "Files.Read Files.ReadWrite.AppFolder offline_access"
         st["challenge"] = q["code_challenge"]
         back = f"{q['redirect_uri']}/?" + urllib.parse.urlencode({"code": "K0D", "state": q["state"]})
         threading.Thread(target=lambda: urllib.request.urlopen(back).read()).start()
@@ -240,6 +321,14 @@ def test_onedrive():
     st["expired"] = True                        # a adresa souboru mezitím vypršela
     n = len(streams.popen(streams.decode_args(webdav.local_url(ts[0].path), 44100, 50), stdout=-1).communicate()[0]) / 8 / 44100
     assert abs(n - 10) < .2 and not any(st["auth"]), n
+    # historie poslechu: jednou povolit vlastní složku aplikace
+    st["write"] = True
+    assert onedrive.connect(browser, timeout=10, old=acc) is acc and webdav.account(acc["id"])["write"] and len(store.get("clouds")) == 1
+    webdav.history_put(acc, "historie-aaaa1111-2026.json", b"{}")
+    assert webdav.history_list(acc) == [("historie-aaaa1111-2026.json", 2)] and webdav.history_get(acc, "historie-aaaa1111-2026.json") == b"{}"
+    os.remove(os.path.join(root, "historie-aaaa1111-2026.json"))
+    onedrive._access.clear()
+    assert webdav.history_list(acc)
     st["n"] += 5                                # uživatel přístup zrušil
     onedrive._access.clear()
     try:

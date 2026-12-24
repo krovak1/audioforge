@@ -5,7 +5,7 @@ import time
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from . import autodj, home, lastfm, library, playlistio, radio, soundcloud, store, tags, webdav, workers
+from . import autodj, history, home, lastfm, library, playlistio, radio, soundcloud, store, tags, webdav, workers
 from .engine import Engine, Plan, Source
 from .i18n import tr as _
 from .streams import ffmpeg, split_title
@@ -21,6 +21,7 @@ class Player(QObject):
     toast = pyqtSignal(str)
     lastfmChanged = pyqtSignal()
     mixing = pyqtSignal(bool)
+    historyChanged = pyqtSignal(bool)   # True: přišlo něco z jiného zařízení
 
     def __init__(self):
         super().__init__()
@@ -28,6 +29,7 @@ class Player(QObject):
         self.items, self.current, self.state = [], None, "stopped"
         self.next_track, self.token, self.ptoken = None, 0, 0
         self.history, self.errors = [], 0
+        self.heard, self.noted = 0.0, None      # skutečná doba poslechu a co z ní už je v historii
         self.flow, self.filling = False, False  # Proud: fronta se sama prodlužuje
         self.cover, self.dj, self.dj_info = None, False, {}
         self.info, self.live = {}, ("", "")
@@ -332,7 +334,27 @@ class Player(QObject):
             if s == "playing":
                 self.errors = 0
 
+    def _note(self):
+        """Dopíše do historie zbytek poslechu už započítané skladby."""
+        if self.noted and self.heard - self.noted[1] >= 1:
+            t, s = self.noted[0], self.heard - self.noted[1]
+            workers.run(lambda: history.add(t, 0, s), pool="serial")
+        self.heard, self.noted = 0.0, None
+
+    def sync_history(self, now=False, done=None, fail=None):
+        """Společná historie v cloudu; samo nejvýš jednou za čtvrt hodiny."""
+        if not now and not history.due():
+            return
+
+        def ok(r):
+            if r[0]:
+                self.historyChanged.emit(True)
+            if done:
+                done(r)
+        workers.run(history.sync, ok, fail, pool="history")
+
     def _set_current(self, t):
+        self._note()
         self.dj_from, self.dj_start = self.dj_start if t is self.next_track else 0.0, 0.0
         self.current, self.next_track = t, None
         self.ptoken += 1
@@ -586,6 +608,13 @@ class Player(QObject):
     def _second(self):
         now, pos = time.monotonic(), self.position()
         dt, self._last = now - self._last[0], (now, pos)
+        t = self.current
+        if self.state == "playing" and t is not None and not t.live:
+            self.heard += min(dt, 2.0)
+            if self.noted is None and t.duration > 30 and self.heard > 15 and pos > min(t.duration / 2, 240):
+                h = self.heard
+                self.noted = t, h
+                workers.run(lambda: history.add(t, 1, h), lambda _r: (self.historyChanged.emit(False), self.sync_history()), pool="serial")
         if self.state == "playing" and store.get("lastfm")["scrobble"] and lastfm.logged():
             s = self.scrob.tick(min(dt, 2.0))
             if s:
@@ -635,6 +664,7 @@ class Player(QObject):
         self.changed.emit()
 
     def quit(self):
+        self._note()
         self.save_queue()
         self.engine.quit()
         workers.shutdown()
