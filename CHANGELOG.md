@@ -3,6 +3,8 @@
 ## 1.3.0 – 24. 12. 2026
 
 - **Měsíční a roční přehled:** každý měsíc vznikne na kartě Domů „Best of“ minulého měsíce a každý rok „Best of“ minulého roku, s dobou poslechu a nejhranějšími interprety. Počítá se od téhle verze.
+- **Společné s mobilem:** přes připojený cloud má AudioForge na počítači i v Androidu stejné Daily Mixy a uložené playlisty včetně úprav.
+- **Pokračování jinde:** co přestanete poslouchat v mobilu, na tom samém místě pokračuje počítač, a naopak.
 - Historie poslechu se sama ukládá do připojeného cloudu (pCloud, OneDrive, WebDAV), takže je společná s AudioForge pro Android. V Nastavení jde změnit účet nebo ukládání vypnout.
 
 ## 1.2.0 – 24. 12. 2026

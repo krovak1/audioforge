@@ -273,9 +273,11 @@ def daily(rows, today=None, now=None, names_=STYLE_NAMES):
     ms = build() if d.get("day") == today and d.get("v") == 4 else []
     # složka s hudbou se mezitím změnila: mix, ze kterého zbylo málo, nemá cenu ukazovat
     if not ms or any(len(rs) < len(m["paths"]) * .7 for (_n, rs), m in zip(ms, d["mixes"])):
-        d = {"v": 4, "day": today, "mixes": _make_daily(rows, today, time.time() if now is None else now)}
+        d = {"v": 4, "ts": int(time.time() * 1000), "day": today, "mixes": _make_daily(rows, today, time.time() if now is None else now)}
         store.write_json(f, d)
         ms = build()
+    from . import share
+    ms = share.mixes(rows, today, d.get("ts") or 0) or ms       # stejné mixy jako na zařízení, které je dnes složilo první
     return [item("mix", f"daily{i}", f"Daily Mix {i}", " · ".join(x for x in (n, ", ".join(names(rs))) if x), rs, mosaic(rs))
             for i, (n, rs) in enumerate(ms, 1) if rs]
 

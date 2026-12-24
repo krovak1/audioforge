@@ -204,12 +204,14 @@ def target():
 
 def _moved(cid):
     """Jiný cloud než minule: nahraje se do něj všechno znovu a cizí soubory z toho starého se zahodí."""
+    from . import share
     if store.get("hist_used") == cid:
         return False
     with _lock:
         for f in _files(False):
             os.remove(os.path.join(folder(), f))
         store.put("hist_used", cid)
+        share.forget()
         store.put("hist_dirty", sorted({NAME.fullmatch(f)[2] for f in _files(True)}))
     return True
 
@@ -218,9 +220,12 @@ def due():
     return _last == 0 or time.monotonic() - _last > 900
 
 
+lists_changed = False
+
+
 def sync():
     """Nahraje vlastní změny a stáhne soubory ostatních zařízení. Vrací (změna, počet zařízení). Volat z pracovního vlákna."""
-    global _last
+    global _last, lists_changed
     from . import webdav
     acc = target()
     other = _moved(acc["id"] if acc else "")
@@ -265,4 +270,7 @@ def sync():
                         h.write(b)
                     os.replace(f + ".tmp", f)
                 changed = True
-        return changed, 1 + len({NAME.fullmatch(f)[1] for f in _files(False)})
+        from . import share
+        a, b = share.exchange(acc, there)
+        lists_changed = lists_changed or b
+        return changed or a, 1 + len({NAME.fullmatch(f)[1] for f in _files(False)})

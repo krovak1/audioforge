@@ -538,6 +538,7 @@ EN = {
     'Synchronizuji…': 'Syncing…',
     'Synchronizováno, zařízení: {n}': 'Synced, devices: {n}',
     'Proud': 'Endless',
+    'Pokračování z jiného zařízení ({d}): {t}': 'Continuing from another device ({d}): {t}',
     'Hudba podle vás, která nekončí': 'Music based on your taste that never ends',
     'Proud potřebuje v knihovně hudbu s vyplněným interpretem a názvem.': 'Endless needs music with artist and title tags in the library.',
     'Přidejte složku s hudbou a tady se objeví náhodná alba, Daily Mix a další výběry z vaší knihovny.': 'Add a music folder and random albums, Daily Mix and other picks from your library will appear here.',

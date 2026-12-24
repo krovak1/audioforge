@@ -816,9 +816,13 @@ def main(mode, paths, selftest=False):
         w.show()
     if paths:
         w.command(mode, paths)
-    elif store.get("resume") and w.pl.current and not selftest and store.get("last_pos") > 0:
-        w.pl.play(w.pl.current, max(0.0, store.get("last_pos") - 1))
-        w.pl.engine.pause(True)
+    elif not selftest:
+        def resume():
+            if store.get("resume") and w.pl.current and w.pl.state == "stopped" and store.get("last_pos") > 0:
+                w.pl.play(w.pl.current, max(0.0, store.get("last_pos") - 1))
+                w.pl.engine.pause(True)
+        w.pl.pull_queue(resume, 4000)       # nejdřív se podívat, jestli se mezitím nehrálo v mobilu
+        app.applicationStateChanged.connect(lambda s: s == Qt.ApplicationState.ApplicationActive and w.pl.pull_queue())
     if not selftest:
         return app.exec()
     return run_selftest(app, w)

@@ -490,6 +490,36 @@ def best_checks(pg, rows):
     pl.history.clear()
 
 
+def resume_checks(rows):
+    """Fronta z telefonu se převezme a přehrávání začne na stejném místě; při hraní se nic nepřepíše."""
+    from audioforge_app import share
+    pl, ts = W.pl, home_tracks(rows[:4])
+    keep, pushed = share.queue_file, []
+    pl.adopt(ts, 2, 61.0, False, "Telefon", 5)
+    assert pl.current is ts[2] and pl.items == ts and pl.resume_at == 61.0 and store.get("q_ts") == 5
+    res, load = [], pl._resolve
+    pl._resolve = lambda t, start, tok, use: res.append((t, start))
+    share.queue_file = lambda *a: pushed.append(a)
+    try:
+        pl.play()
+        assert res == [(ts[2], 61.0)] and pl.resume_at == 0
+        pl.push_queue()
+        assert not pushed and store.get("q_ts") == 5            # tady se ještě nehrálo
+        pl.state = "playing"
+        pl._second()
+        wait(lambda: pushed)
+        assert pushed[0][1] == 2 and pushed[0][3] is True and store.get("q_ts") > 5
+        done = []
+        pl.pull_queue(lambda: done.append(1))
+        assert done == [1]
+    finally:
+        pl.state, share.queue_file, pl._resolve = "stopped", keep, load
+        del pl.__dict__["_resolve"]
+        pl.active, pl.items, pl.current = False, [], None
+        pl.history.clear()
+        store.put("q_ts", 0)
+
+
 def home_tracks(rows):
     from audioforge_app import home
     return home.tracks(rows)
@@ -661,6 +691,7 @@ def test_home():
         del W.pl.__dict__["replace"]
     flow_checks(pg, rows)
     best_checks(pg, rows)
+    resume_checks(rows)
     # velikosti
     hs = {}
     for k, *_x in home_page.VIEWS:

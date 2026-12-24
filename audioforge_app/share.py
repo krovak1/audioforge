@@ -1,0 +1,375 @@
+"""Společné Daily Mixy, playlisty a místo přehrávání mezi počítačem a mobilem. Bez Qt.
+
+Ve složce AudioForge v cloudu má každé zařízení svoje soubory mixy-, playlisty- a fronta-<zařízení>.json, píše jen
+do nich a cizí jen čte. Stejný formát i pravidla má AudioForge pro Android (Share.kt, Shared.kt).
+Skladba je [interpret, název, album, sekundy, umístění]; umístění je „pcloud:/cesta“, „onedrive:/cesta“, „dav:server/cesta“ nebo „radio:adresa“.
+"""
+import datetime
+import hashlib
+import json
+import os
+import platform
+import re
+import threading
+import time
+import urllib.parse
+from collections import namedtuple
+
+from . import history, home, playlistio, store, webdav
+from .library import fold
+from .tags import Track
+
+FILE = re.compile(r"(mixy|playlisty|fronta)-([A-Za-z0-9]+)\.json")
+Ref = namedtuple("Ref", "artist title album sec ref")
+PL = namedtuple("PL", "name ts gone songs")         # playlist ve společném tvaru
+QUEUE = 300
+_lock = threading.RLock()
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def folder():
+    return store.data_dir("sdilene")
+
+
+# --- čistá logika ---
+def rkey(r):
+    if r.ref.startswith("radio:"):
+        return r.ref
+    return history.key(r.artist, r.title) if r.artist else "|" + fold(r.title)
+
+
+def keys(l):
+    return [rkey(r) for r in l]
+
+
+def weave(cur, old, pk):
+    """Místní podoba playlistu doplněná o skladby, které toto zařízení nemá; zůstanou za stejným předchůdcem."""
+    out, ks, shown = list(cur), keys(cur), set(pk)
+    ok = keys(old)
+    for i, r in enumerate(old):
+        if ok[i] in shown or ok[i] in ks:
+            continue
+        at = 0
+        for k in reversed(ok[:i]):
+            if k in ks:
+                at = ks.index(k) + 1
+                break
+        out.insert(at, r)
+        ks.insert(at, ok[i])
+    return out
+
+
+def step(local, state, shown, remotes, can, now, tag):
+    """Sloučí playlisty. local: {název: [Ref]}, state: {klíč: PL} poslední společná podoba, shown: {klíč: {"cur", "pk"}} co je na tomto
+    zařízení vidět, remotes: [{klíč: PL}] ostatní zařízení. Vrací (state, shown, zápisy {název: [Ref]}, smazané názvy, přejmenování {starý: nový})."""
+    st, sh, new = dict(state), dict(shown), {}
+    for m in remotes:
+        for k, p in m.items():
+            if k not in new or p.ts > new[k].ts:
+                new[k] = p
+    writes, gone, ren, here = {}, [], {}, set()
+    for name, l in local.items():
+        k, cur = fold(name), keys(l)
+        s, r = st.get(k), new.get(k)
+        if s is None and r is not None and not r.gone:
+            if [x for x in keys(r.songs) if x in set(cur)] == cur or keys([x for x in r.songs if can(x)]) == cur:
+                st[k], sh[k] = r, {"cur": cur, "pk": cur}       # stejný playlist už tam je
+            else:                                               # stejný název, jiný obsah: nechat oba
+                n = f"{name} ({tag})"
+                ren[name], k = n, fold(n)
+                st[k], sh[k] = PL(n, now, False, l), {"cur": cur, "pk": cur}
+        elif s is None or s.gone:
+            if s is None or k not in sh:
+                st[k], sh[k] = PL(name, now, False, l), {"cur": cur, "pk": cur}
+        elif k not in sh or cur != sh[k]["cur"]:
+            st[k] = PL(name, now, False, weave(l, s.songs, sh[k]["pk"] if k in sh else cur))
+            sh[k] = {"cur": cur, "pk": cur}
+        here.add(k)
+    for k in [k for k in sh if k not in here]:                  # playlist tu byl a uživatel ho smazal
+        if k in st:
+            st[k] = PL(st[k].name, now, True, [])
+        del sh[k]
+    nm = {fold(ren.get(n, n)): ren.get(n, n) for n in local}
+    for k, r in new.items():
+        if k not in st or r.ts > st[k].ts:
+            st[k] = r
+            if r.gone and k in sh:
+                gone.append(nm.get(k, r.name))
+                del sh[k]
+    for k, s in st.items():
+        if s.gone:
+            continue
+        old = set(sh[k]["pk"]) if k in sh else set()
+        l = [r for r in s.songs if rkey(r) in old or can(r)]
+        pk = keys(l)
+        if k in sh and pk != sh[k]["pk"] or k not in sh and pk:
+            writes[nm.get(k, s.name)] = l
+            sh[k] = {"cur": pk, "pk": pk}
+    return st, sh, writes, gone, ren
+
+
+# --- skladby ---
+def _kind(acc):
+    if acc.get("type") == "onedrive":
+        return "onedrive:"
+    u = urllib.parse.urlsplit(acc.get("url", ""))
+    return "pcloud:" if (u.hostname or "").endswith("pcloud.com") else "dav:" + (u.hostname or "")
+
+
+def ref(t):
+    """Track nebo Row → společný tvar."""
+    kind, r = getattr(t, "kind", "file"), ""
+    if kind == "dav":
+        cid, p = webdav.split(t.path)
+        acc = webdav.account(cid)
+        r = _kind(acc) + p if acc else ""
+    elif kind == "radio":
+        return Ref("", t.title or t.path, t.cover or "", 0, "radio:" + t.path)
+    elif kind != "file":
+        r = kind + ":" + t.path
+    return Ref(t.artist or "", t.title or os.path.splitext(os.path.basename(t.path))[0], t.album or "", int(t.duration or 0), r)
+
+
+def _mk(x):
+    return Ref(str(x[0]), str(x[1]), str(x[2]), int(x[3]), str(x[4])) if isinstance(x, list) and len(x) >= 5 and x[1] else None
+
+
+def _refs(l):
+    return [r for r in map(_mk, l if isinstance(l, list) else []) if r]
+
+
+class Index:
+    """Hledá společnou skladbu tady: nejdřív v knihovně, pak v připojeném cloudu."""
+    def __init__(self, rows):
+        self.by = {}
+        for r in rows:
+            if r.title:
+                self.by.setdefault(rkey(Ref(r.artist or "", r.title, "", 0, "")), r)
+        self.acc = {}
+        for a in store.get("clouds"):
+            self.acc.setdefault(_kind(a), a)
+
+    def row(self, r):
+        return self.by.get(rkey(r))
+
+    def track(self, r):
+        x = self.row(r)
+        if x is not None:
+            return home.tracks([x])[0]
+        k, _s, p = r.ref.partition(":")
+        if k == "radio":
+            return Track(path=p, title=r.title, kind="radio", cover=r.album)
+        if k in ("sc", "url"):
+            return Track(path=p, title=r.title, artist=r.artist, duration=r.sec, kind=k)
+        if k == "dav":
+            h, _s, p = p.partition("/")
+            k, p = "dav:" + h, "/" + p
+        else:
+            k += ":"
+        a = self.acc.get(k)
+        return Track(path=f"dav://{a['id']}{p}", title=r.title, artist=r.artist, album=r.album, duration=r.sec, kind="dav", tagged=bool(r.artist)) if a and p else None
+
+
+# --- soubory ---
+def _path(name):
+    return os.path.join(folder(), name)
+
+
+def own(kind):
+    return f"{kind}-{history.device()}.json"
+
+
+def _others(kind):
+    out = []
+    for f in sorted(os.listdir(folder())):
+        m = FILE.fullmatch(f)
+        if m and m[1] == kind and m[2] != history.device():
+            d = store.read_json(_path(f), {})
+            if isinstance(d, dict):
+                out.append(d)
+    return out
+
+
+def _head():
+    return {"v": 1, "device": platform.node() or "PC", "type": "pc"}
+
+
+def forget():
+    """Jiný cloud než minule: cizí soubory pryč a vlastní nahrát znovu."""
+    for f in os.listdir(folder()):
+        m = FILE.fullmatch(f)
+        if m and m[2] != history.device():
+            os.remove(_path(f))
+    store.put("share_up", {})
+
+
+def _upload(acc, kind):
+    try:
+        with open(_path(own(kind)), "rb") as f:
+            b = f.read()
+    except OSError:
+        return
+    h = hashlib.sha1(b).hexdigest()
+    if store.get("share_up").get(kind) != h:
+        webdav.history_put(acc, own(kind), b)
+        store.put("share_up", {**store.get("share_up"), kind: h})
+
+
+def _fetch(acc, there, kinds):
+    changed = False
+    for name, size in there:
+        m = FILE.fullmatch(name)
+        if not m or m[2] == history.device() or m[1] not in kinds or size > 20_000_000:
+            continue
+        b = webdav.history_get(acc, name)
+        try:
+            if not isinstance(json.loads(b.decode("utf-8")), dict):
+                continue
+        except ValueError:
+            continue
+        try:
+            with open(_path(name), "rb") as f:
+                if f.read() == b:
+                    continue
+        except OSError:
+            pass
+        with open(_path(name) + ".tmp", "wb") as f:
+            f.write(b)
+        os.replace(_path(name) + ".tmp", _path(name))
+        changed = True
+    return changed
+
+
+def exchange(acc, there):
+    """Daily Mixy a playlisty. Vrací (změna na kartě Domů, změna playlistů)."""
+    with _lock:
+        a = _fetch(acc, there, ("mixy", "playlisty"))
+        rows = home.load()
+        home.daily(rows)
+        publish_mixes(rows)
+        _upload(acc, "mixy")
+        b = lists(rows)
+        _upload(acc, "playlisty")
+        return a or b, b
+
+
+# --- Daily Mixy ---
+def publish_mixes(rows):
+    d = store.read_json(os.path.join(store.data_dir(), "daily.json"), {})
+    if not isinstance(d, dict) or not d.get("ts"):
+        return
+    by = {r.path: r for r in rows}
+    store.write_json(_path(own("mixy")), {**_head(), "day": d["day"], "ts": d["ts"], "mixes": [
+        {"name": home.theme_name(m["style"], m["decade"]), "songs": [list(ref(by[p])) for p in m["paths"] if p in by]} for m in d["mixes"]]})
+
+
+def mixes(rows, today, ts):
+    """Dnešní mixy ze zařízení, které je složilo první, pokud je tu z nich dost skladeb: [(název, řádky)]."""
+    c = [d for d in _others("mixy") if d.get("day") == today and isinstance(d.get("ts"), int) and d["ts"] < ts and isinstance(d.get("mixes"), list)]
+    if not c:
+        return None
+    ix, out = Index(rows), []
+    for m in min(c, key=lambda d: d["ts"])["mixes"]:
+        l = _refs(m.get("songs"))
+        got = list({r.path: r for r in map(ix.row, l) if r is not None}.values())
+        if len(got) < min(15, len(l)):
+            return None             # knihovny se moc liší, zůstanou vlastní mixy
+        out.append((str(m.get("name") or ""), got))
+    return out or None
+
+
+# --- playlisty ---
+def _dump(p):
+    return {"name": p.name, "ts": p.ts, "del": p.gone, "songs": [list(r) for r in p.songs]}
+
+
+def _lists_of(d):
+    out = {}
+    for k, p in (d.get("lists") or {}).items():
+        if isinstance(p, dict) and p.get("name"):
+            out[fold(str(p["name"]))] = PL(str(p["name"]), int(p.get("ts") or 0), bool(p.get("del")), _refs(p.get("songs")))
+    return out
+
+
+def _local(rows, names):
+    """Playlisty z disku; names vrací původní název tam, kde ho jméno souboru nesmí mít (třeba lomítko)."""
+    from .tracktable import playlist_dir
+    by, out = {r.path: r for r in rows}, {}
+    for f in sorted(os.listdir(playlist_dir()), key=str.lower):
+        if f.lower().endswith(".m3u8"):
+            # nečitelný soubor vyhodí výjimku a synchronizace se zopakuje příště; jinak by vypadal jako smazaný playlist
+            out[names.get(f[:-5], f[:-5])] = [by.get(t.path, t) for t in playlistio.load(os.path.join(playlist_dir(), f))]
+    return out
+
+
+def lists(rows):
+    """Sloučí uložené playlisty s ostatními zařízeními. Vrací, jestli se tu něco změnilo."""
+    from .recorder import safe_name
+    from .tracktable import playlist_dir
+    f = _path(own("playlisty"))
+    old = store.read_json(f, {})
+    old = old if isinstance(old, dict) else {}
+    state, shown = _lists_of(old), store.read_json(_path("videne.json"), {})
+    loc, ix = _local(rows, {safe_name(s.name): s.name for s in state.values() if not s.gone}), Index(rows)
+    st, sh, writes, gone, ren = step({n: [ref(t) for t in l] for n, l in loc.items()}, state, shown if isinstance(shown, dict) else {},
+                                     [_lists_of(d) for d in _others("playlisty")], lambda r: ix.track(r) is not None, now_ms(), "PC")
+
+    def p(n):
+        return os.path.join(playlist_dir(), safe_name(n) + ".m3u8")
+    for a, b in ren.items():
+        os.replace(p(a), p(b))
+        loc[b] = loc.pop(a)
+    for n in gone:
+        if os.path.exists(p(n)):
+            os.remove(p(n))
+    for n, l in writes.items():
+        have = {rkey(ref(t)): t for t in loc.get(n, [])}
+        ts = [have.get(rkey(r)) or ix.track(r) for r in l]
+        playlistio.save(p(n), [t if isinstance(t, Track) else home.tracks([t])[0] for t in ts if t is not None], relative=False)
+    if writes:                      # soubor si nepamatuje všechno, porovnávat se bude s tím, co se z něj přečte
+        back = _local(rows, {safe_name(n): n for n in writes})
+        for n in writes:
+            if n in back and fold(n) in sh:
+                sh[fold(n)]["cur"] = keys([ref(t) for t in back[n]])
+    if st != state:
+        store.write_json(f, {**_head(), "lists": {k: _dump(v) for k, v in sorted(st.items())}})
+    store.write_json(_path("videne.json"), sh)
+    return bool(writes or gone or ren)
+
+
+# --- pokračování tam, kde se skončilo ---
+def queue_file(items, index, pos, playing, flow, ts):
+    a = max(0, index - 40)
+    store.write_json(_path(own("fronta")), {**_head(), "ts": ts, "playing": playing, "flow": flow, "index": index - a, "pos": int(pos * 1000),
+                                            "songs": [list(ref(t)) for t in items[a:a + QUEUE]]})
+
+
+def push_queue():
+    acc = history.target()
+    if acc is not None:
+        webdav.history_list(acc) if not store.get("share_up") else None      # poprvé případně založit složku
+        _upload(acc, "fronta")
+
+
+def pull_queue():
+    """Novější fronta z jiného zařízení: (skladby, index, sekundy, proud, zařízení, ts), nebo None."""
+    acc = history.target()
+    if acc is None:
+        return None
+    _fetch(acc, webdav.history_list(acc), ("fronta",))
+    c = [d for d in _others("fronta") if isinstance(d.get("ts"), int)]
+    if not c:
+        return None
+    d = max(c, key=lambda x: x["ts"])
+    if d["ts"] <= store.get("q_ts") or d.get("playing") and now_ms() - d["ts"] < 180_000:
+        return None                 # tady se hrálo později, nebo to tam ještě hraje
+    l, i = _refs(d.get("songs")), int(d.get("index") or 0)
+    ix = Index(home.load())
+    got = [(n, t) for n, t in ((n, ix.track(r)) for n, r in enumerate(l)) if t is not None]
+    if not got:
+        return None
+    at = next((j for j, (n, _t) in enumerate(got) if n >= i), len(got) - 1)
+    return [t for _n, t in got], at, (d.get("pos") or 0) / 1000 if got[at][0] == i else 0.0, bool(d.get("flow")), str(d.get("device") or ""), d["ts"]

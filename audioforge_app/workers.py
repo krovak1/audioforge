@@ -42,7 +42,7 @@ class _Relay(QObject):
 
 _alive = set()
 _pools = {}
-SINGLE = {"serial", "identify", "identify-auto", "home", "history"}       # tady jde všechno po jednom
+SINGLE = {"serial", "identify", "identify-auto", "home", "history", "share"}       # tady jde všechno po jednom
 
 
 def run(fn, done=None, fail=None, pool="main"):
@@ -60,7 +60,7 @@ def run(fn, done=None, fail=None, pool="main"):
 
 def shutdown(ms=3000):
     for k, p in _pools.items():
-        if k != "serial":       # zápis do knihovny a historie se dokončí
+        if k not in ("serial", "share"):        # zápis do knihovny, historie a fronty se dokončí
             p.clear()
     for p in _pools.values():       # rozdělaný zápis značek se nechá dokončit
         p.waitForDone(ms)

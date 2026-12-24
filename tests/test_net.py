@@ -218,7 +218,7 @@ def test_history():
     with open(os.path.join(root, "AudioForge", f"historie-rozbite1-{int(y) - 3}.json"), "w") as f:
         f.write('{"months": {"2020-01": 5}}')
     assert history.sync() == (True, 2) and history.sync() == (False, 2)                 # poškozený cizí soubor ostatní nezdrží
-    mine = [f for f in os.listdir(os.path.join(root, "AudioForge")) if history.device() in f]
+    mine = [f for f in os.listdir(os.path.join(root, "AudioForge")) if f.startswith("historie-") and history.device() in f]
     assert mine == [f"historie-{history.device()}-{y}.json"] and not store.get("hist_dirty")
     got = {s.title.lower(): (s.n, s.sec) for s in history.merge(history.data()[m])}
     assert got == {"pi": (5, 900), "dva": (2, 300)}, got
@@ -229,6 +229,98 @@ def test_history():
     assert history.sync() == (True, 1) and len(history.data()[m]) == 1 and history.sync() == (False, 1)      # vypnutím zmizí cizí data
     store.put("hist_acc", "")
     webdav.remove_account(acc["id"])
+
+
+def test_share():
+    """Dvě zařízení (dvě složky dat) si přes jeden cloud vymění mixy, playlisty a frontu."""
+    import datetime
+    import json
+    from audioforge_app import history, home, library, playlistio, share, tracktable
+    R, P = share.Ref, share.PL
+    a, b, c, d = (R("Já", x, "", 100, "") for x in "ABCD")
+    K = share.rkey
+    # skladba, která tu není, zůstane na svém místě i po úpravě
+    assert share.weave([c, a], [a, b, c], [K(a), K(c)]) == [c, a, b] and share.weave([a, c, d], [b, a, c], [K(a), K(c)]) == [b, a, c, d]
+    has = lambda r: r.title != "B"          # noqa: E731
+    st, sh, w, gone, ren = share.step({"Můj": [a, b]}, {}, {}, [], has, 10, "PC")
+    assert st["muj"] == P("Můj", 10, False, [a, b]) and not w and not ren
+    assert share.step({"Můj": [a, b]}, st, sh, [], has, 20, "PC")[0] == st                      # beze změny se nic nemění
+    # telefon ho dostane, „B“ nemá, přidá „D“ a „B“ se neztratí
+    s2, h2, w2, _g, _r = share.step({}, {}, {}, [st], has, 30, "mobil")
+    assert w2 == {"Můj": [a]}
+    s3, h3, w3, _g, _r = share.step({"Můj": [a, d]}, s2, h2, [st], has, 40, "mobil")
+    assert s3["muj"].songs == [a, b, d] and s3["muj"].ts == 40 and not w3
+    st, sh, w, gone, ren = share.step({"Můj": [a, b]}, st, sh, [s3], lambda r: True, 50, "PC")
+    assert w == {"Můj": [a, b, d]} and st["muj"].ts == 40
+    # smazání na jednom zařízení smaže i druhé, stejný název s jiným obsahem se nepřepíše
+    s4, h4, _w, _g, _r = share.step({}, s3, h3, [], has, 60, "mobil")
+    assert s4["muj"].gone
+    st, sh, w, gone, ren = share.step({"Můj": [a, b, d]}, st, {"muj": {"cur": sh["muj"]["cur"], "pk": sh["muj"]["pk"]}}, [s4], has, 70, "PC")
+    assert gone == ["Můj"] and "muj" not in sh
+    st, sh, w, gone, ren = share.step({"X": [a]}, {}, {}, [{"x": P("X", 5, False, [c, d])}], has, 80, "PC")
+    assert ren == {"X": "X (PC)"} and w == {"X": [c, d]} and st["x (pc)"].songs == [a]
+
+    # celé kolo přes server
+    root = os.path.join(TMP, "dav3")
+    os.makedirs(root, exist_ok=True)
+    port, _seen = make_dav(root)
+    acc = webdav.add_account("x", f"http://127.0.0.1:{port}/dav", "u", "h€slo")
+    db = library.connect()
+    for n in range(40):
+        db.execute("INSERT INTO tracks(path,title,artist,album,duration,genre,mtime) VALUES(?,?,?,?,200,'Rock',1)", (f"/s/{n}.mp3", f"Píseň - {n}", f"Kapela {n // 2}", f"Deska {n}"))
+    db.commit()
+    db.close()
+    rows = [r for r in home.load() if r.path.startswith("/s/")]
+    tp = os.path.join(root, "AudioForge")
+    os.makedirs(tp)
+    today = datetime.date.today().isoformat()
+    sg = lambda ns: [[f"KAPELA {n // 2}", f"píseň - {n}", "", 200, "pcloud:/x"] for n in ns]           # noqa: E731
+
+    def put(kind, **o):
+        with open(os.path.join(tp, f"{kind}-telefon1.json"), "w", encoding="utf-8") as f:
+            json.dump({"v": 1, "device": "Telefon", **o}, f)
+    put("mixy", day=today, ts=5, mixes=[{"name": "Rock · Telefon", "songs": sg(range(3, 33))}])
+    put("playlisty", lists={"auto": {"name": "Do/auta", "ts": 7, "del": False, "songs": sg([1, 2]) + [["Nikdo", "Nemám", "", 1, ""]]}})
+    history.reset()
+    playlistio.save(os.path.join(tracktable.playlist_dir(), "Domácí.m3u8"), home.tracks(rows[:3]), relative=False)
+    assert history.sync()[0] and history.lists_changed
+    assert [m["sub"].split(" · ")[1] for m in home.daily(home.load())] == ["Telefon"]                   # mixy z telefonu, složil je první
+    got = playlistio.load(os.path.join(tracktable.playlist_dir(), "Do_auta.m3u8"))
+    assert [t.path for t in got] == ["/s/1.mp3", "/s/2.mp3"], got
+    mine = json.load(open(os.path.join(tp, f"playlisty-{history.device()}.json"), encoding="utf-8"))["lists"]
+    assert mine["domaci"]["songs"][0][:2] == ["Kapela 0", "Píseň - 0"] and len(mine["do/auta"]["songs"]) == 3
+    history.lists_changed = False
+    n = os.path.getmtime(os.path.join(tp, f"playlisty-{history.device()}.json"))
+    history.sync()
+    assert not history.lists_changed and os.path.getmtime(os.path.join(tp, f"playlisty-{history.device()}.json")) == n
+    os.remove(os.path.join(tracktable.playlist_dir(), "Do_auta.m3u8"))
+    history.sync()
+    mine = json.load(open(os.path.join(tp, f"playlisty-{history.device()}.json"), encoding="utf-8"))["lists"]
+    assert mine["do/auta"]["del"] and not os.path.exists(os.path.join(tracktable.playlist_dir(), "Do_auta.m3u8"))
+    # fronta: z telefonu sem, ale jen když je novější a tam už se nehraje
+    now = share.now_ms()
+    q = dict(index=2, pos=61500, flow=False, songs=sg([5]) + [["Nikdo", "Nemám", "", 1, ""]] + sg([6, 7]) + [["Cloud", "C", "", 9, "dav:127.0.0.1/a/č.mp3"]])
+    put("fronta", ts=now, playing=True, **q)
+    assert share.pull_queue() is None
+    put("fronta", ts=now + 1, playing=False, **q)
+    ts, i, pos, flow, dev, _t = share.pull_queue()
+    assert [t.path for t in ts] == ["/s/5.mp3", "/s/6.mp3", "/s/7.mp3", f"dav://{acc['id']}/a/č.mp3"] and (i, pos, dev) == (1, 61.5, "Telefon")
+    store.put("q_ts", now + 2)
+    assert share.pull_queue() is None
+    share.queue_file(home.tracks(rows), 30, 12.5, False, True, now + 3)
+    share.push_queue()
+    o = json.load(open(os.path.join(tp, f"fronta-{history.device()}.json"), encoding="utf-8"))
+    assert (o["index"], o["pos"], o["flow"], len(o["songs"]), o["songs"][30][1]) == (30, 12500, True, 40, rows[30].title)
+    webdav.remove_account(acc["id"])
+    history.sync()
+    assert not [f for f in os.listdir(share.folder()) if "telefon1" in f]
+    os.remove(os.path.join(tracktable.playlist_dir(), "Domácí.m3u8"))
+    db = library.connect()
+    db.execute("DELETE FROM tracks WHERE path LIKE '/s/%'")
+    db.commit()
+    db.close()
+    os.remove(os.path.join(store.data_dir(), "daily.json"))
+    store.put("q_ts", 0)
 
 
 def test_onedrive():

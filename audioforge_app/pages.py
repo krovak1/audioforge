@@ -62,6 +62,10 @@ def ask(parent, text):
 class PlaylistPage(Page):
     def __init__(self, app):
         super().__init__(app, _("Playlist"))
+        self.share_t = QTimer(self)
+        self.share_t.setSingleShot(True)
+        self.share_t.timeout.connect(lambda: self.pl.sync_history(True))
+        self.pl.listsChanged.connect(lambda: self.load_saved(self.saved.currentText(), False))
         self.saved = QComboBox()
         self.saved.setMinimumWidth(190)
         self.saved.activated.connect(self.open_saved)
@@ -160,7 +164,9 @@ class PlaylistPage(Page):
             self.pl.replace([], play=False)
 
     # uložené playlisty
-    def load_saved(self, pick=None):
+    def load_saved(self, pick=None, sync=True):
+        if sync:
+            self.share_t.start(5000)        # společné playlisty s mobilem
         self.app.pages["home"].dirty()
         self.saved.clear()
         self.saved.addItem(_("Uložené playlisty"))

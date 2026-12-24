@@ -5,7 +5,7 @@ import time
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from . import autodj, history, home, lastfm, library, playlistio, radio, soundcloud, store, tags, webdav, workers
+from . import autodj, history, home, lastfm, library, playlistio, radio, share, soundcloud, store, tags, webdav, workers
 from .engine import Engine, Plan, Source
 from .i18n import tr as _
 from .streams import ffmpeg, split_title
@@ -22,6 +22,7 @@ class Player(QObject):
     lastfmChanged = pyqtSignal()
     mixing = pyqtSignal(bool)
     historyChanged = pyqtSignal(bool)   # True: přišlo něco z jiného zařízení
+    listsChanged = pyqtSignal()         # synchronizace změnila uložené playlisty
 
     def __init__(self):
         super().__init__()
@@ -29,6 +30,8 @@ class Player(QObject):
         self.items, self.current, self.state = [], None, "stopped"
         self.next_track, self.token, self.ptoken = None, 0, 0
         self.history, self.errors = [], 0
+        self.resume_at, self.pushed, self.pulled = 0.0, 0.0, -99.0     # místo převzaté z jiného zařízení, poslední odeslání a stažení
+        self.active = False                     # opravdu se tu hrálo, takže místo přehrávání patří do cloudu
         self.heard, self.noted = 0.0, None      # skutečná doba poslechu a co z ní už je v historii
         self.flow, self.filling = False, False  # Proud: fronta se sama prodlužuje
         self.cover, self.dj, self.dj_info = None, False, {}
@@ -171,6 +174,9 @@ class Player(QObject):
             t = self.current if self.current and (self.index() >= 0 or self.current.live) else self.items[0] if self.items else None
             if t is None:
                 return
+            if t is self.current:
+                start = start or self.resume_at
+        self.resume_at = 0.0
         if not ffmpeg():
             self.toast.emit(_("Chybí ffmpeg – bez něj AudioForge nic nepřehraje."))
             return
@@ -333,6 +339,8 @@ class Player(QObject):
             self.stateChanged.emit(s)
             if s == "playing":
                 self.errors = 0
+            if s in ("playing", "paused"):
+                self.push_queue()
 
     def _note(self):
         """Dopíše do historie zbytek poslechu už započítané skladby."""
@@ -347,11 +355,60 @@ class Player(QObject):
             return
 
         def ok(r):
+            if history.lists_changed:
+                history.lists_changed = False
+                self.listsChanged.emit()
             if r[0]:
                 self.historyChanged.emit(True)
             if done:
                 done(r)
         workers.run(history.sync, ok, fail, pool="history")
+
+    # --- pokračování na jiném zařízení ---
+    def push_queue(self, playing=None):
+        """Uloží frontu a místo do cloudu, aby šlo pokračovat v mobilu."""
+        i = self.index()
+        if i < 0 or not self.active or self._mixing_live():
+            return
+        self.pushed, ts = time.monotonic(), share.now_ms()
+        store.put("q_ts", ts, False)
+        a = (list(self.items), i, 0.0 if self.current.live else self.position(), self.state == "playing" if playing is None else playing, self.flow, ts)
+        workers.run(lambda: (share.queue_file(*a), share.push_queue()), None, lambda _e: None, pool="share")
+
+    def pull_queue(self, then=None, wait=0):
+        """Převezme novější frontu z jiného zařízení, pokud tu zrovna nic nehraje. then se zavolá vždy, nejpozději za wait ms."""
+        left = [then]
+
+        def end():
+            f, left[0] = left[0], None
+            if f:
+                f()
+        if self.state in ("playing", "buffering") or time.monotonic() - self.pulled < 20 or history.target() is None:
+            return end()
+        self.pulled = time.monotonic()
+        if wait:
+            QTimer.singleShot(wait, end)
+
+        def ok(q):
+            if q and self.state not in ("playing", "buffering") and not self._mixing_live():
+                self.adopt(*q)
+            end()
+        workers.run(share.pull_queue, ok, lambda _e: end(), pool="share")
+
+    def adopt(self, tracks, index, pos, flow, device, ts):
+        if self.state != "stopped":
+            self.stop()
+        self.items, self.current, self.active = tracks, None, False
+        self.history.clear()
+        self.listChanged.emit()
+        self._set_current(tracks[index])
+        self.set_flow(flow)
+        self.resume_at = pos
+        store.put("q_ts", ts)
+        store.put("last_index", index, False)
+        store.put("last_pos", pos, False)
+        self.fill_tags(tracks)
+        self.toast.emit(_("Pokračování z jiného zařízení ({d}): {t}").format(d=device, t=self.current.label()))
 
     def _set_current(self, t):
         self._note()
@@ -367,6 +424,8 @@ class Player(QObject):
         if self.dj:
             QTimer.singleShot(300, self.reprepare)
         self._fill()
+        if self.state in ("playing", "buffering") and time.monotonic() - self.pushed > 15:
+            QTimer.singleShot(1500, lambda: self.current is t and self.push_queue())
 
     def _advanced(self, t):
         if self.current is not None:
@@ -609,6 +668,9 @@ class Player(QObject):
         now, pos = time.monotonic(), self.position()
         dt, self._last = now - self._last[0], (now, pos)
         t = self.current
+        if self.state == "playing" and (not self.active or now - self.pushed > 120):
+            self.active = True
+            self.push_queue()
         if self.state == "playing" and t is not None and not t.live:
             self.heard += min(dt, 2.0)
             if self.noted is None and t.duration > 30 and self.heard > 15 and pos > min(t.duration / 2, 240):
@@ -648,7 +710,7 @@ class Player(QObject):
 
     def save_queue(self):
         store.put("last_index", self.index(), False)
-        store.put("last_pos", self.position() if self.current and not self.current.live else 0.0, False)
+        store.put("last_pos", (self.resume_at or self.position()) if self.current and not self.current.live else 0.0, False)
         store.write_json(self._qfile(), [t.to_dict() for t in self.items])
         store.save()
 
@@ -665,6 +727,8 @@ class Player(QObject):
 
     def quit(self):
         self._note()
+        if self.state in ("playing", "paused"):
+            self.push_queue(False)
         self.save_queue()
         self.engine.quit()
         workers.shutdown()

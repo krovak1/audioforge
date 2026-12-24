@@ -8,6 +8,7 @@ Music and internet radio player for Linux and Windows 10/11 – a modern take on
 
 - Plays MP3, FLAC, OGG, Opus, M4A, WAV, WMA, APE and more; gapless, crossfade, ReplayGain
 - Home page with an endless mix based on your taste, Daily Mixes, monthly and yearly Best of, a random album and a random playlist from your local library
+- Daily Mixes, playlists and the playback position shared with [AudioForge for Android](https://github.com/krovak1/audioforge-android) through your own cloud
 - Synced lyrics from `.lrc` files, tags or LRCLIB; click a line to seek
 - Music recognition: fills in missing tags and covers by sound (AcoustID, free personal key required from 2027) or by file name (MusicBrainz, no key)
 - Playlists (M3U, M3U8, PLS) and an ID3 library with a tag and cover editor
