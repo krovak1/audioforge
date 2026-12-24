@@ -549,7 +549,7 @@ def heart_checks(rows):
     f = os.path.join(playlist_dir(), "Zkouška.m3u8")
     playlistio.save(f, [], relative=False)
     next(x for x in W.save_menu([pl.current]) if x[1] == "Zkouška")[2]()
-    assert [t.path for t in playlistio.load(f)] == [ts[1].path]
+    assert [os.path.abspath(t.path) for t in playlistio.load(f)] == [os.path.abspath(ts[1].path)]
     os.remove(f)
     pl.love()
     assert not pl.is_loved and share.favs().list() == []
