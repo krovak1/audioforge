@@ -1,5 +1,12 @@
 # Změny
 
+## 1.6.0 – 24. 12. 2026
+
+- **Vlastní playlisty v Knihovně:** nová karta Playlisty. Playlist jde založit, naplnit, přeskládat myší, přejmenovat i smazat a sám se objeví v mobilu.
+- **Playlist ze složky, alba nebo interpreta:** pravým tlačítkem na ně a Vytvořit z toho playlist, nebo Přidat do playlistu. Totéž udělá tlačítko Do playlistu se vším, co je právě v tabulce.
+- **Složky v Knihovně:** nová karta prochází hudbu tak, jak je uložená na disku a v cloudu, i s podsložkami. Vybrat jich jde víc najednou.
+- Jasnější názvy v nabídkách: Přidat do fronty je to, co se zrovna hraje, Přidat do playlistu ukládá do vašeho playlistu.
+
 ## 1.5.1 – 24. 12. 2026
 
 - **Hudba po konci playlistu neskončí:** po Daily Mixu 1 naváže Daily Mix 2 a tak dál, po albu nebo jiném playlistu hudba ve stylu toho, co hrálo naposledy. V Nastavení jde vypnout, při opakování se nic nepřidává.

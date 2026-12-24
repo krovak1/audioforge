@@ -1,6 +1,7 @@
 """Hudební knihovna v SQLite. Bez Qt."""
 import os
 import posixpath
+import re
 import sqlite3
 import time
 import unicodedata
@@ -314,6 +315,80 @@ def remove_root(root):
     db.execute("DELETE FROM tracks WHERE path LIKE ? ESCAPE '!'", (_esc(root),))
     db.commit()
     db.close()
+
+
+def by_path(paths):
+    """{cesta: skladba} pro skladby, které v knihovně jsou, i když je jejich dvojče schované jako duplicita."""
+    db, out = connect(), {}
+    try:
+        for i in range(0, len(paths), 500):
+            p = paths[i:i + 500]
+            out |= {r[0]: track(r) for r in db.execute(f"SELECT {','.join(COLS)} FROM tracks WHERE path IN ({','.join('?' * len(p))})", p)}
+        return out
+    finally:
+        db.close()
+
+
+SEP = re.compile(r"[\\/]" if os.name == "nt" else "/")
+
+
+def _like(prefix):
+    return prefix.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+
+
+def folders(q="", genre=None, src="all", tag=0):
+    """Strom složek knihovny: [{name, prefix, n, kids}]; nahoře jsou složky přidané do knihovny. n počítá i podsložky."""
+    from . import webdav
+    w, a = _where(q, None, None, genre, src, tag)
+    db = connect()
+    try:
+        paths = [r[0] for r in db.execute(f"SELECT path FROM tracks WHERE {w}", a)]
+    finally:
+        db.close()
+    roots = [(os.path.join(r, ""), os.path.basename(r.rstrip("/\\")) or r) for r in store.get("library")]
+    for r in store.get("cloud_library"):
+        acc, p = webdav.account(r["acc"]), r["path"].strip("/")
+        roots.append((f"dav://{r['acc']}/" + (p + "/" if p else ""), (acc["name"] if acc else "Cloud") + (": " + p if p else "")))
+    roots.sort(key=lambda x: -len(x[0]))
+    top = {}
+    for path in paths:
+        pre, name = next(((r, n) for r, n in roots if path.startswith(r)), (None, None))
+        if pre is None:         # skladba mimo složky knihovny
+            m = list(SEP.finditer(path))
+            pre = path[:m[-1].end()] if m else ""
+            name = pre
+        node = top.setdefault(pre, {"name": name, "prefix": pre, "n": 0, "kids": {}})
+        node["n"] += 1
+        at = len(pre)
+        for m in SEP.finditer(path, at):
+            node = node["kids"].setdefault(path[at:m.start()], {"name": path[at:m.start()], "prefix": path[:m.end()], "n": 0, "kids": {}})
+            node["n"] += 1
+            at = m.end()
+
+    def tidy(d):
+        out = sorted(d.values(), key=lambda x: natural(x["name"]))
+        for x in out:
+            x["kids"] = tidy(x["kids"])
+        return out
+    return tidy(top)
+
+
+def natural(s):
+    """2 je před 10."""
+    return [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in re.split(r"(\d+)", fold(s)) if x]
+
+
+def in_folders(prefixes, q="", genre=None, src="all", tag=0):
+    """Skladby ve složkách i podsložkách v pořadí na disku."""
+    w, a = _where(q, None, None, genre, src, tag)
+    db, out = connect(), {}
+    try:
+        for p in prefixes:
+            for r in db.execute(f"SELECT {','.join(COLS)} FROM tracks WHERE {w} AND path LIKE ? ESCAPE '!'", a + [_like(p)]):
+                out[r[0]] = r
+    finally:
+        db.close()
+    return [track(out[p]) for p in sorted(out, key=lambda p: [natural(x) for x in SEP.split(p)])]
 
 
 def _where(q="", artist=None, album=None, genre=None, src="all", tag=0):

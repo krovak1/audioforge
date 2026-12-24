@@ -10,7 +10,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
                              QMessageBox, QPushButton, QStackedWidget, QStyleFactory, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import i18n, library, lastfm, player, playlistio, share, skins, soundcloud, store, tags, theme, workers
+from . import i18n, library, lastfm, player, playlistio, saved_lists, share, skins, soundcloud, store, tags, theme, workers
 from .classic import ClassicWindow
 from .config import APP_NAME, CHANNEL, VERSION
 from .dialogs import IdentifyDialog, JumpDialog, TagDialog
@@ -448,13 +448,18 @@ class MainWindow(QMainWindow):
     def dropEvent(self, e):
         self.add_paths([u.toLocalFile() or u.toString() for u in e.mimeData().urls()], play=self.pl.state == "stopped")
 
-    def save_menu(self, ts):
-        """Uložené playlisty, do kterých jde skladby přidat."""
-        return [(None, f[:-5], lambda f=f: self.pages["list"].add_to_saved(ts, os.path.join(playlist_dir(), f)))
-                for f in sorted(os.listdir(playlist_dir()), key=str.lower) if f.endswith(".m3u8")] \
-            + [("plus", _("Nový playlist…"), lambda: self.pages["list"].add_to_saved(ts))]
+    def save_menu(self, ts, name=""):
+        """Uložené playlisty, do kterých jde skladby přidat. ts: skladby, nebo funkce, která je najde; name: návrh názvu nového."""
+        def put(path=None):
+            title = None if path else saved_lists.ask_name(self, _("Nový playlist"), name)
+            if path or title:
+                if callable(ts):
+                    workers.run(ts, lambda l: self.pages["list"].add_to_saved(l, path, title), lambda e: self.toast(str(e)))
+                else:
+                    self.pages["list"].add_to_saved(ts, path, title)
+        return [("plus", _("Nový playlist…"), put)] + [(None, n, lambda p=p: put(p)) for n, p in saved_lists.files()]
 
-    def track_menu(self, ts, pos, where):
+    def track_menu(self, ts, pos, where, remove=None):
         if not ts:
             return
         files = [t for t in ts if t.kind == "file"]
@@ -462,9 +467,9 @@ class MainWindow(QMainWindow):
         if where == "playlist":
             m.append(("play", _("Přehrát"), lambda: self.pl.play(ts[0])))
         else:
-            m += [("play", _("Přehrát"), lambda: self.pl.replace(ts)), ("plus", _("Přidat do playlistu"), lambda: self.pl.add(ts)),
+            m += [("play", _("Přehrát"), lambda: self.pl.replace(ts)), ("plus", _("Přidat do fronty"), lambda: self.pl.add(ts)),
                   ("next", _("Přehrát jako další"), lambda: self.pl.add(ts, at=self.pl.index() + 1))]
-        m.append(("list", _("Uložit do playlistu"), self.save_menu(ts)))
+        m.append(("list", _("Přidat do playlistu"), self.save_menu(ts)))
         songs = [t for t in ts if not t.live]
         if songs:
             m.append(("heart", _("Odebrat z oblíbených") if all(share.is_fav(t) for t in songs) else _("Přidat k oblíbeným"), lambda: self.pl.love(songs)))
@@ -476,7 +481,9 @@ class MainWindow(QMainWindow):
                   ("search", _("Rozpoznat a doplnit značky…"), lambda: self.identify(files)),
                   ("folder", _("Otevřít složku"), lambda: open_folder_of(files[0].path))]
         if where == "playlist":
-            m += [None, ("x", _("Odebrat z playlistu"), lambda: self.pl.remove(ts))]
+            m += [None, ("x", _("Odebrat z fronty"), lambda: self.pl.remove(ts))]
+        if remove:
+            m += [None, ("x", _("Odebrat z playlistu"), remove)]
         styled_menu(self, m).exec(pos)
 
     def to_deck(self, i, t):

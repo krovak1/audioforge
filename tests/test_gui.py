@@ -614,6 +614,92 @@ def heart_checks(rows):
     W.pages["list"].load_saved()
 
 
+def test_library_lists():
+    """Knihovna po složkách a vlastní playlisty: založit ze složky, přidat album, přeskládat, přejmenovat, smazat."""
+    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+    from audioforge_app import library, playlistio, saved_lists, share
+    lib, root = W.pages["lib"], os.path.join(TMP, "slozky")
+    for a, b, n in (("Kabát", "Deska 2", 2), ("Kabát", "Deska 10", 1), ("Lucie", "Album", 2)):
+        for i in range(n):
+            tags.write(tone(f"slozky/{a}/{b}/{i + 1}.mp3", 2), {"title": f"{b} {i + 1}", "artist": a, "album": b})
+    old = store.get("library")
+    store.put("library", [root])
+    library.scan([root])
+    names = iter(["Moje směs", "Prázdný", "Nový název"])
+    keep = QInputDialog.getText, QMessageBox.question
+    QInputDialog.getText = lambda *a, **k: (next(names), True)
+    QMessageBox.question = lambda *a, **k: QMessageBox.StandardButton.Yes
+    sep = os.sep
+    try:
+        W.go("lib")
+        lib.reload()
+        lib.tabs.setCurrentIndex(1)
+        wait(lambda: lib.tree.topLevelItemCount() == 1 and lib.tree.topLevelItem(0).childCount() == 2)
+        top = lib.tree.topLevelItem(0)
+        assert [top.child(i).text(0) for i in range(2)] == ["Kabát  (3)", "Lucie  (2)"]
+        top.child(0).setExpanded(True)
+        assert [top.child(0).child(i).text(0) for i in range(2)] == ["Deska 2  (2)", "Deska 10  (1)"]       # 2 je před 10
+        lib.tree.setCurrentItem(top.child(0))
+        wait(lambda: [t.title for t in lib.table.m.rows] == ["Deska 2 1", "Deska 2 2", "Deska 10 1"])
+        lib.load_tree()                 # obnovení nechá otevřené i vybrané
+        QTest.qWait(300)
+        assert [x.text(0) for x in lib.tree.selectedItems()] == ["Kabát  (3)"] and lib.tree.selectedItems()[0].isExpanded()
+        # celá složka do nového playlistu, k tomu další složka
+        pre = root + sep
+        find = lambda a: lambda: library.in_folders([pre + a + sep])       # noqa: E731
+        W.save_menu(find("Kabát"), "Kabát")[0][2]()
+        p = os.path.join(saved_lists.playlist_dir(), "Moje směs.m3u8")
+        wait(lambda: os.path.exists(p) and len(playlistio.load(p)) == 3)
+        next(x for x in W.save_menu(find("Lucie")) if x[1] == "Moje směs")[2]()
+        wait(lambda: len(playlistio.load(p)) == 5)
+        assert not W.grab().isNull()
+        # karta Playlisty
+        lib.tabs.setCurrentIndex(2)
+        sl = lib.lists
+        i = next(i for i in range(sl.ls.count()) if sl.ls.item(i).text() == "Moje směs")
+        sl.ls.setCurrentRow(i)
+        wait(lambda: sl.ready and len(sl.tracks) == 5)
+        assert sl.tracks[0].album == "Deska 2" and not lib.q.isVisible() and sl.table.isVisible()
+        sl.move_rows([4], 0)
+        assert [t.title for t in playlistio.load(p)][:2] == ["Album 2", "Deska 2 1"]
+        sl.remove([sl.tracks[1], sl.tracks[2]])
+        assert [t.title for t in playlistio.load(p)] == ["Album 2", "Deska 10 1", "Album 1"]
+        sl.dropped([os.path.join(root, "Kabát", "Deska 2")], 1)
+        wait(lambda: len(sl.tracks) == 5)
+        assert [t.title for t in sl.tracks][:3] == ["Album 2", "Deska 2 1", "Deska 2 2"]
+        got, W.pl.replace, rep = [], (lambda ts, play=True, start=None: got.append((ts, start))), W.pl.replace
+        sl.start(sl.tracks[2])
+        W.pl.replace = rep
+        del W.pl.__dict__["replace"]
+        assert len(got[0][0]) == 5 and got[0][1] is got[0][0][2] and got[0][1] is not sl.tracks[2]
+        # prázdný, přejmenovat, smazat
+        sl.new()
+        wait(lambda: sl.title() == "Prázdný" and sl.ready)
+        assert sl.tracks == [] and not W.grab().isNull()
+        sl.rename()
+        assert sl.title() == "Nový název" and os.path.exists(sl.cur) and not os.path.exists(os.path.join(saved_lists.playlist_dir(), "Prázdný.m3u8"))
+        sl.delete()
+        assert "Nový název" not in [n for n, _p in saved_lists.files()]
+        # srdíčka jsou první v seznamu a dají se odebrat
+        share.toggle_fav(library.tracks("Deska 10")[0])
+        sl.reload(saved_lists.FAV)
+        wait(lambda: [t.title for t in sl.tracks] == ["Deska 10 1"])
+        assert sl.ls.item(0).text().startswith("♥") and not sl.edits[0].isVisible()
+        sl.remove(sl.tracks)
+        assert not share.favs().list()
+        W.pl.fav_t.stop()
+        os.remove(p)
+        sl.changed()
+        if os.name != "nt":
+            assert library.folders()[0]["n"] == 5 and library.in_folders([pre + "Kab"]) and not library.in_folders([pre + "Kabát%"])
+    finally:
+        QInputDialog.getText, QMessageBox.question = keep
+        lib.tabs.setCurrentIndex(0)
+        library.remove_root(root)
+        store.put("library", old)
+        lib.reload()
+
+
 def resume_checks(rows):
     """Fronta z telefonu se převezme a přehrávání začne na stejném místě; při hraní se nic nepřepíše."""
     from audioforge_app import share

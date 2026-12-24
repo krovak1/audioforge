@@ -7,13 +7,14 @@ import webbrowser
 from PyQt6.QtCore import QTimer, Qt
 from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit,
-                             QListWidget, QListWidgetItem, QMessageBox, QScrollArea, QSplitter, QVBoxLayout, QWidget)
+                             QListWidget, QListWidgetItem, QMessageBox, QScrollArea, QSplitter, QStackedWidget, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import autodj, dsp, lastfm, library, mscrob, playlistio, share, skins, soundcloud, store, theme, webdav, workers
 from .dialogs import CloudDialog, SkinDialog
 from .djwidgets import MixBar, Platter
 from .i18n import tr as _
 from .recorder import safe_name, unique
+from .saved_lists import FAV, SavedLists
 from .tags import Track
 from .tracktable import TrackTable, playlist_dir, sort_key, styled_menu
 from .widgets import (BigVis, DeckView, EqSlider, Flow, RowList, button, card, fmt, label, tool)
@@ -57,9 +58,6 @@ def search_box(hint, fn, delay=250):
 
 def ask(parent, text):
     return QMessageBox.question(parent, "AudioForge", text) == QMessageBox.StandardButton.Yes
-
-
-FAV = "fav:"         # Oblíbené mezi uloženými playlisty
 
 
 class PlaylistPage(Page):
@@ -200,18 +198,23 @@ class PlaylistPage(Page):
                 return
             playlistio.save(p, self.pl.items, relative=False)
             self.load_saved(n)
+            self.pl.savedChanged.emit(p)
             self.app.toast(_("Playlist „{n}“ je uložený.").format(n=n))
 
-    def add_to_saved(self, tracks, path=None):
+    def add_to_saved(self, tracks, path=None, name=None):
+        """Přidá skladby do uloženého playlistu, nebo z nich založí nový."""
         if path is None:
-            n, ok = QInputDialog.getText(self, _("Nový playlist"), _("Název playlistu:"))
-            if not ok or not n.strip():
-                return
+            n = name
+            if not n:
+                n, ok = QInputDialog.getText(self, _("Nový playlist"), _("Název playlistu:"))
+                if not ok or not n.strip():
+                    return
             path = unique(os.path.join(playlist_dir(), safe_name(n) + ".m3u8"))
         old = playlistio.load(path) if os.path.exists(path) else []
         playlistio.save(path, old + tracks, relative=False)
         self.load_saved()
-        self.app.toast(_("Přidáno do playlistu „{n}“.").format(n=os.path.basename(path)[:-5]))
+        self.pl.savedChanged.emit(path)
+        self.app.toast(_("Přidáno do playlistu „{n}“, skladeb: {k}").format(n=os.path.basename(path)[:-5], k=len(tracks)))
 
     def del_saved(self):
         p = self.saved.currentData()
@@ -220,6 +223,7 @@ class PlaylistPage(Page):
         elif p and ask(self, _("Smazat uložený playlist „{n}“? Hudba zůstane.").format(n=self.saved.currentText())):
             os.remove(p)
             self.load_saved()
+            self.pl.savedChanged.emit("")
         elif not p:
             self.app.toast(_("Nejdřív vyberte uložený playlist vpravo nahoře."))
 
@@ -269,11 +273,21 @@ class LibraryPage(Page):
         self.cloud_busy, self.cloud_again, self.cloud_stop = False, False, False
         self.scanb = button(_("Aktualizovat"), "update", self.scan)
         self.idb = button(_("Rozpoznat"), "search", self.identify, tip=_("Doplní značky skladbám, kterým chybí interpret nebo název"))
+        self.toplist = button(_("Do playlistu"), "plus", self.shown_to_list, tip=_("Uloží vybrané skladby, nebo všechno, co je právě v tabulce, do playlistu"))
+        self.head.addWidget(self.toplist)
+        self.head.addSpacing(6)
         self.head.addWidget(self.idb)
         self.v.addLayout(Flow(button(_("Přidat složku"), "folder", self.add_menu, "Primary"), self.scanb,
-                              button(_("Složky"), "list", self.roots), None, self.src, self.genre, self.order, stretch=False))
+                              button(_("Zdroje hudby"), "list", self.roots, tip=_("Které složky z počítače a z cloudu v knihovně jsou")), None, self.src, self.genre, self.order, stretch=False))
         h = QHBoxLayout()
         h.setSpacing(8)
+        self.tabs = QTabBar()
+        self.tabs.setDrawBase(False)
+        self.tabs.setExpanding(False)
+        for n in ("Interpreti", "Složky", "Playlisty"):
+            self.tabs.addTab(_(n))
+        self.tabs.currentChanged.connect(self.switch)
+        h.addWidget(self.tabs)
         h.addWidget(self.q, 1)
         h.addWidget(self.tag)
         self.v.addLayout(h)
@@ -288,12 +302,38 @@ class LibraryPage(Page):
             w.itemDoubleClicked.connect(lambda _i: self.play(None))
             w.setTextElideMode(Qt.TextElideMode.ElideRight)
             w.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            w.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.artists.customContextMenuRequested.connect(lambda p: self.list_menu(self.artists, p))
+        self.albums.customContextMenuRequested.connect(lambda p: self.list_menu(self.albums, p))
+        two = QSplitter()
+        for w, n in ((self.artists, 180), (self.albums, 190)):
+            two.addWidget(w)
+        # složky: jako na disku, i s podsložkami
+        self.tree = QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        self.tree.setIndentation(16)
+        self.tree.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
+        self.tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self.tree_menu)
+        self.tree.itemSelectionChanged.connect(self.load_tracks)
+        self.tree.itemExpanded.connect(self.grow)
+        self.lists = SavedLists(self)
+        self.left, self.right = QStackedWidget(), QStackedWidget()
+        for w in (two, self.tree, self.lists.left):
+            self.left.addWidget(w)
+        for w in (self.table, self.lists):
+            self.right.addWidget(w)
         s = QSplitter()
-        for w, n in ((self.artists, 2), (self.albums, 2), (self.table, 7)):
-            s.addWidget(w)
-            s.setStretchFactor(s.count() - 1, n)
-        s.setSizes([180, 190, 640])
+        s.addWidget(self.left)
+        s.addWidget(self.right)
+        s.setStretchFactor(0, 4)
+        s.setStretchFactor(1, 7)
+        s.setSizes([370, 640])
         self.v.addWidget(s, 1)
+        self.pl.listsChanged.connect(lambda: self.loaded and self.lists.reload())
+        self.pl.favs.connect(lambda: self.loaded and self.lists.reload())
+        self.pl.savedChanged.connect(lambda _p: self.loaded and self.lists.reload())
         self.pl.changed.connect(lambda: self.table.m.set_now(self.pl.current))
         self.loaded = False
 
@@ -301,6 +341,129 @@ class LibraryPage(Page):
         if not self.loaded:
             self.loaded = True
             self.reload()
+            self.lists.reload()
+
+    @staticmethod
+    def plural(n):
+        return plural(n)
+
+    def switch(self, i):
+        """Interpreti a alba, složky, nebo playlisty."""
+        self.left.setCurrentIndex(i)
+        self.right.setCurrentIndex(int(i == 2))
+        for w in (self.q, self.tag, self.genre, self.toplist):
+            w.setVisible(i != 2)
+        self.order.setVisible(i == 0)
+        self.src.setVisible(i != 2 and bool(store.get("cloud_library")))
+        if i == 1:
+            self.load_tree()
+        elif i == 2:
+            self.lists.reload()
+        else:
+            self.load_tracks()
+
+    def shown_to_list(self):
+        """Vybrané skladby, jinak celá tabulka (otevřená složka, album, interpret, výsledek hledání)."""
+        sel = self.table.selected()
+        ts = sel if len(sel) > 1 else list(self.table.m.rows)
+        if not ts:
+            return self.app.toast(_("V tabulce nejsou žádné skladby."))
+        if self.tabs.currentIndex() == 1:
+            ds = [x.data(0, Qt.ItemDataRole.UserRole)["name"] for x in self.tree.selectedItems()]
+            name = ds[0].split(": ")[-1].split("/")[-1] if len(ds) == 1 else ""
+        else:
+            name = self._sel(self.albums) or self._sel(self.artists) or ""
+        b = self.toplist
+        styled_menu(self, self.app.save_menu(ts, name)).exec(b.mapToGlobal(b.rect().bottomLeft()))
+
+    # --- složky ---
+    def load_tree(self):
+        self.tgen = getattr(self, "tgen", 0) + 1
+        gen, a = self.tgen, (self.q.text(), self.genre.currentData(), self.source(), self.tag.currentData())
+
+        def done(top):
+            if gen != self.tgen:
+                return
+            keep = {x.data(0, Qt.ItemDataRole.UserRole)["prefix"] for x in self.tree.selectedItems()}
+            opened = self.opened()
+            self.tree.blockSignals(True)
+            self.tree.clear()
+            for x in top:
+                self.tree.addTopLevelItem(self.node(x, "cloud" if library.is_cloud(x["prefix"]) else "library"))
+            self.tree.blockSignals(False)
+
+            def walk(it):           # otevřené a vybrané složky zůstanou i po obnovení
+                d = it.data(0, Qt.ItemDataRole.UserRole)
+                if d["prefix"] in opened or it.parent() is None and len(top) == 1:
+                    it.setExpanded(True)
+                    self.grow(it)
+                if d["prefix"] in keep:
+                    it.setSelected(True)
+                for i in range(it.childCount()):
+                    if it.child(i).data(0, Qt.ItemDataRole.UserRole):
+                        walk(it.child(i))
+            for i in range(self.tree.topLevelItemCount()):
+                walk(self.tree.topLevelItem(i))
+            self.load_tracks()
+        workers.run(lambda: library.folders(*a), done, lambda e: self.app.toast(str(e)))
+
+    def opened(self):
+        out, todo = set(), [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while todo:
+            it = todo.pop()
+            if it.isExpanded():
+                out.add(it.data(0, Qt.ItemDataRole.UserRole)["prefix"])
+                todo += [it.child(i) for i in range(it.childCount())]
+        return out
+
+    def node(self, d, ic="folder"):
+        it = QTreeWidgetItem([f"{d['name']}  ({d['n']})"])
+        it.setData(0, Qt.ItemDataRole.UserRole, d)
+        it.setIcon(0, theme.tinted(ic, 16))
+        it.setToolTip(0, d["name"])
+        if d["kids"]:
+            it.addChild(QTreeWidgetItem([""]))      # podsložky se doplní až při otevření
+        return it
+
+    def grow(self, it):
+        d = it.data(0, Qt.ItemDataRole.UserRole)
+        if d and it.childCount() == 1 and it.child(0).data(0, Qt.ItemDataRole.UserRole) is None:
+            it.takeChildren()
+            it.addChildren([self.node(x) for x in d["kids"]])
+
+    def tree_menu(self, pos):
+        it = self.tree.itemAt(pos)
+        if it is None:
+            return
+        if not it.isSelected():
+            self.tree.setCurrentItem(it)
+        ds = [x.data(0, Qt.ItemDataRole.UserRole) for x in self.tree.selectedItems()]
+        a = [d["prefix"] for d in ds]
+        src, tag, g, q = self.source(), self.tag.currentData(), self.genre.currentData(), self.q.text()
+        self.group_menu(lambda: library.in_folders(a, q, g, src, tag), ds[0]["name"].split(": ")[-1].split("/")[-1] if len(ds) == 1 else "", self.tree.viewport().mapToGlobal(pos))
+
+    def list_menu(self, w, pos):
+        """Pravé tlačítko na interpretovi nebo albu."""
+        i = w.itemAt(pos)
+        if i is None:
+            return
+        w.setCurrentItem(i)
+        a = (self.q.text(), self._sel(self.artists), self._sel(self.albums) if w is self.albums else None, self.genre.currentData(), self.order.currentData(), self.source(),
+             self.tag.currentData())
+        self.group_menu(lambda: library.tracks(*a), i.data(Qt.ItemDataRole.UserRole) or "", w.viewport().mapToGlobal(pos))
+
+    def group_menu(self, find, name, pos):
+        """Co jde s celou složkou, albem nebo interpretem: přehrát, do fronty, do playlistu. find najde skladby na pozadí."""
+        def then(f):
+            workers.run(find, f, lambda e: self.app.toast(str(e)))
+
+        def fav(ts):
+            if ts:
+                self.pl.love(ts)
+        styled_menu(self, [("play", _("Přehrát"), lambda: then(self.pl.replace)), ("plus", _("Přidat do fronty"), lambda: then(self.pl.add)), None,
+                           ("save", _("Vytvořit z toho playlist"), lambda: self.app.save_menu(find, name)[0][2]()),
+                           ("list", _("Přidat do playlistu"), self.app.save_menu(find, name)),
+                           ("heart", _("Přidat k oblíbeným nebo odebrat"), lambda: then(fav))]).exec(pos)
 
     def _fill(self, w, rows, all_text):
         w.blockSignals(True)
@@ -324,7 +487,7 @@ class LibraryPage(Page):
     def reload(self):
         q = self.q.text()
         src, tag = self.source(), self.tag.currentData()
-        self.src.setVisible(bool(store.get("cloud_library")))
+        self.src.setVisible(self.tabs.currentIndex() != 2 and bool(store.get("cloud_library")))
         n, a, al, d = library.stats(src, tag)
         self.sub.setText(_("{n} skladeb, {a} interpretů, {b} alb, {t}").format(n=n, a=a, b=al, t=fmt(d)) if n else "")
         g = self.genre.currentData()
@@ -336,6 +499,8 @@ class LibraryPage(Page):
         self.genre.setCurrentIndex(max(0, self.genre.findData(g) if g else 0))
         self._fill(self.artists, library.groups("artist", q, genre=self.genre.currentData(), src=src, tag=tag), _("Všichni interpreti"))
         self.load_albums()
+        if self.tabs.currentIndex() == 1:
+            self.load_tree()
 
     def load_albums(self):
         self._fill(self.albums, library.groups("album", self.q.text(), self._sel(self.artists), self.genre.currentData(), self.source(), self.tag.currentData()),
@@ -351,6 +516,12 @@ class LibraryPage(Page):
             if gen == self.gen:
                 self.table.m.now = self.pl.current
                 self.table.set(r)
+        if self.tabs.currentIndex() == 1:
+            p = [x.data(0, Qt.ItemDataRole.UserRole)["prefix"] for x in self.tree.selectedItems()]
+            b = (a[0], a[3], a[5], a[6])
+            if not p:       # nic vybraného: celá knihovna po složkách
+                p = [self.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole)["prefix"] for i in range(self.tree.topLevelItemCount())]
+            return workers.run(lambda: library.in_folders(p, *b), done)
         workers.run(lambda: library.tracks(*a), done)
 
     def play(self, t):
@@ -541,7 +712,7 @@ class CloudPage(Page):
                               tool("trash", _("Odpojit účet"), self.remove), tool("up", _("O složku výš"), self.up),
                               self.where, None, stretch=False))
         self.v.addLayout(Flow(self.libb, button(_("Přehrát složku"), "play", lambda: self.whole(True)),
-                              button(_("Do playlistu"), "plus", lambda: self.whole(False)), None, stretch=False))
+                              button(_("Přidat do fronty"), "plus", lambda: self.whole(False)), None, stretch=False))
         self.ls = RowList(lambda d: d.get("obj") is not None and self.pl.current is not None
                           and d["obj"].path == self.pl.current.path)
         self.ls.activated_.connect(self.open)
@@ -659,7 +830,7 @@ class CloudPage(Page):
             for r in rows:
                 if r.get("dir"):
                     self.folder(r["dir"], play and not files)
-        m = [("play", _("Přehrát"), lambda: use(True)), ("plus", _("Přidat do playlistu"), lambda: use(False))]
+        m = [("play", _("Přehrát"), lambda: use(True)), ("plus", _("Přidat do fronty"), lambda: use(False))]
         d = next((r["dir"] for r in rows if r.get("dir")), None)
         if d and self.acc:
             r = library.in_cloud_library(self.acc["id"], d)
@@ -764,7 +935,7 @@ class SoundCloudPage(Page):
     def menu(self, rows, pos):
         ts = [copy(r["obj"]) for r in rows]
         styled_menu(self, [("play", _("Přehrát"), lambda: self.pl.add(ts, True)),
-                           ("plus", _("Přidat do playlistu"), lambda: self.pl.add(ts)), None,
+                           ("plus", _("Přidat do fronty"), lambda: self.pl.add(ts)), None,
                            ("external", _("Otevřít na SoundCloudu"), lambda: webbrowser.open(ts[0].path))]).exec(pos)
 
     def update_mod(self):

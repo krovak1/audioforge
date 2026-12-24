@@ -504,7 +504,7 @@ class HomePage(Page):
         c.addStretch()
         c.addLayout(Flow(button(_("Zpět"), "left", self.back), button(_("Přehrát"), "play", lambda: self.play(self.it), "Primary"),
                          button(_("Zamíchat"), "shuffle", self.mixed),
-                         button(_("Přidat do playlistu"), "plus", lambda: self.pl.add(self.table.m.rows)),
+                         button(_("Přidat do fronty"), "plus", lambda: self.pl.add(self.table.m.rows)),
                          button("", "save", self.save, tip=_("Uložit jako playlist"))))
         h.addLayout(c, 1)
         v.addLayout(h)

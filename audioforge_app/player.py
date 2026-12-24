@@ -18,6 +18,7 @@ class Player(QObject):
     listChanged = pyqtSignal()
     analysis = pyqtSignal(object)       # hotový rozbor skladby pro Auto DJ
     loved = pyqtSignal(bool)
+    savedChanged = pyqtSignal(str)      # přibyl, změnil se nebo zmizel uložený playlist
     favs = pyqtSignal()                 # změnil se seznam oblíbených
     toast = pyqtSignal(str)
     lastfmChanged = pyqtSignal()

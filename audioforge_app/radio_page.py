@@ -246,7 +246,7 @@ class RadioPage(Page):
         rec = s["url"] in self.recs
         styled_menu(self, [
             ("play", _("Poslouchat"), lambda: self.activate(rows[0])),
-            ("plus", _("Přidat do playlistu"), lambda: self.pl.add([track(r["s"]) for r in rows])),
+            ("plus", _("Přidat do fronty"), lambda: self.pl.add([track(r["s"]) for r in rows])),
             ("star", _("Odebrat z oblíbených") if self.is_fav(s) else _("Přidat k oblíbeným"), lambda: self.star(rows[0])), None,
             ("stop", _("Zastavit nahrávání"), lambda: self.stop_rec(s["url"])) if rec else
             ("rec", _("Nahrávat do MP3"), [
