@@ -221,7 +221,7 @@ class PlaylistPage(Page):
         if p == FAV:
             self.app.toast(_("Oblíbené se skládají ze srdíček. Skladbu odeberete klepnutím na srdíčko."))
         elif p and ask(self, _("Smazat uložený playlist „{n}“? Hudba zůstane.").format(n=self.saved.currentText())):
-            os.remove(p)
+            playlistio.calm(os.remove, p)
             self.load_saved()
             self.pl.savedChanged.emit("")
         elif not p:

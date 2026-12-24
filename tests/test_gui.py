@@ -604,7 +604,7 @@ def heart_checks(rows):
     next(x for x in W.save_menu([pl.current]) if x[1] == "Zkouška")[2]()
     got = [os.path.splitdrive(t.path)[1].replace("\\", "/") for t in playlistio.load(f)]
     assert got == [ts[1].path], got
-    os.remove(f)
+    playlistio.calm(os.remove, f)
     pl.love()
     assert not pl.is_loved and share.favs().list() == []
     wait(lambda: not any(r.fav for r in home.load()))
@@ -688,7 +688,7 @@ def test_library_lists():
         sl.remove(sl.tracks)
         assert not share.favs().list()
         W.pl.fav_t.stop()
-        os.remove(p)
+        playlistio.calm(os.remove, p)
         sl.changed()
         if os.name != "nt":
             assert library.folders()[0]["n"] == 5 and library.in_folders([pre + "Kab"]) and not library.in_folders([pre + "Kabát%"])
@@ -944,7 +944,7 @@ def test_home():
     db.execute("DELETE FROM tracks WHERE path LIKE '/hudba/%' OR path LIKE '/s/%'")
     db.commit()
     db.close()
-    os.remove(os.path.join(tracktable.playlist_dir(), "Můj výběr.m3u8"))
+    playlistio.calm(os.remove, os.path.join(tracktable.playlist_dir(), "Můj výběr.m3u8"))
     W.pages["list"].load_saved()
     wait(lambda: not pg.shelves)
     assert pg.welcome.isVisible()

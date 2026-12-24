@@ -1,5 +1,6 @@
 """Čtení a zápis playlistů M3U, M3U8 a PLS. Bez Qt."""
 import os
+import time
 import re
 import urllib.parse
 
@@ -77,6 +78,16 @@ def _mk(path, title, dur):
     return t
 
 
+def calm(fn, *a):
+    """Windows nedovolí smazat ani přejmenovat soubor, který se zrovna čte na pozadí; chvíli počkat a zkusit znovu."""
+    for _i in range(20):
+        try:
+            return fn(*a)
+        except PermissionError:
+            time.sleep(.05)
+    return fn(*a)
+
+
 def load(path):
     if os.path.getsize(path) > 20_000_000:
         raise ValueError("Playlist je příliš velký")
@@ -111,4 +122,4 @@ def save(path, tracks, relative=True):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(ls) + "\n")
-    os.replace(tmp, path)
+    calm(os.replace, tmp, path)

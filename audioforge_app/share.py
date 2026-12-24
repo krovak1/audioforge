@@ -375,11 +375,11 @@ def lists(rows):
     def p(n):
         return os.path.join(playlist_dir(), safe_name(n) + ".m3u8")
     for a, b in ren.items():
-        os.replace(p(a), p(b))
+        playlistio.calm(os.replace, p(a), p(b))
         loc[b] = loc.pop(a)
     for n in gone:
         if os.path.exists(p(n)):
-            os.remove(p(n))
+            playlistio.calm(os.remove, p(n))
     for n, l in writes.items():
         have = {rkey(ref(t)): t for t in loc.get(n, [])}
         ts = [have.get(rkey(r)) or ix.track(r) for r in l]

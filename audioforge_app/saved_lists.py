@@ -178,14 +178,14 @@ class SavedLists(QWidget):
         if os.path.exists(p) and library.fold(n) != library.fold(self.title()):
             self.app.toast(_("Playlist „{n}“ už existuje.").format(n=n))
             return
-        os.replace(self.cur, p)
+        playlistio.calm(os.replace, self.cur, p)
         self.changed(p)
 
     def delete(self):
         if self.cur in ("", FAV):
             return
         if QMessageBox.question(self, "AudioForge", _("Smazat uložený playlist „{n}“? Hudba zůstane.").format(n=self.title())) == QMessageBox.StandardButton.Yes:
-            os.remove(self.cur)
+            playlistio.calm(os.remove, self.cur)
             self.changed()
 
     def remove(self, ts):
