@@ -1,6 +1,6 @@
 """Společné Daily Mixy, playlisty a místo přehrávání mezi počítačem a mobilem. Bez Qt.
 
-Ve složce AudioForge v cloudu má každé zařízení svoje soubory mixy-, playlisty- a fronta-<zařízení>.json, píše jen
+Ve složce AudioForge v cloudu má každé zařízení svoje soubory mixy-, playlisty-, fronta- a srdce-<zařízení>.json, píše jen
 do nich a cizí jen čte. Stejný formát i pravidla má AudioForge pro Android (Share.kt, Shared.kt).
 Skladba je [interpret, název, album, sekundy, umístění, konec cesty k souboru]; umístění je „pcloud:/cesta“, „onedrive:/cesta“, „dav:server/cesta“ nebo „radio:adresa“.
 """
@@ -15,12 +15,12 @@ import time
 import urllib.parse
 from collections import namedtuple
 
-from . import history, home, playlistio, store, webdav
+from . import history, home, library, playlistio, store, webdav
 from .i18n import tr as _
 from .library import fold
 from .tags import Track
 
-FILE = re.compile(r"(mixy|playlisty|fronta)-([A-Za-z0-9]+)\.json")
+FILE = re.compile(r"(mixy|playlisty|fronta|srdce)-([A-Za-z0-9]+)\.json")
 Ref = namedtuple("Ref", "artist title album sec ref file", defaults=("",))
 PL = namedtuple("PL", "name ts gone songs")         # playlist ve společném tvaru
 QUEUE = 300
@@ -124,30 +124,36 @@ def file_of(path):
 
 
 class Files:
-    """Hledá soubor podle konce cesty: stejná složka s hudbou v počítači i v cloudu má jiný začátek, ale stejný konec."""
-    def __init__(self):
-        self.by = {}
+    """Hledá soubor podle konce cesty: stejná složka s hudbou v počítači i v cloudu má jiný začátek, ale stejný konec.
+    least: kolik částí cesty se musí shodovat, když nesedí značky; strict: známé a různé značky se nespojí nikdy."""
+    def __init__(self, least=1, strict=False):
+        self.by, self.least, self.strict = {}, least, strict
 
     def add(self, file, sec, key, x):
         p = fold(file).split("/")
         self.by.setdefault(p[-1], []).append((p, sec, key, x))
 
-    def find(self, r):
+    def all(self, r):
+        """Všechny záznamy téhož souboru od nejpodobnějšího."""
         p, k = fold(r.file).split("/"), rkey(r)
-        c = self.by.get(p[-1]) if p[-1] else None
-        if not c:
-            return None
+        c = self.by.get(p[-1], []) if p[-1] else []
 
         def same(q):
             n = 0
             while n < min(len(p), len(q)) and p[-1 - n] == q[-1 - n]:
                 n += 1
             return n
-        n, _key, (_p, sec, key, x) = max(((same(e[0]), e[2] == k, e) for e in c), key=lambda e: e[:2])
-        near = r.sec > 0 and sec > 0 and abs(r.sec - sec) <= 3
-        if n >= 3 or key == k or n == 2 and (near or not r.sec or not sec) or len(c) == 1 and near:
-            return x
-        return None
+        out = []
+        for q, sec, key, x in c:
+            n, near = same(q), r.sec > 0 and sec > 0 and abs(r.sec - sec) <= 3
+            if key != k and (n < self.least or key[:1] != "|" != k[:1] and (self.strict or n < 3)):
+                continue
+            if n >= 3 or key == k or n == 2 and (near or not r.sec or not sec) or len(c) == 1 and near:
+                out.append((n, key == k, x))
+        return [x for _n, _k, x in sorted(out, key=lambda e: e[:2], reverse=True)]
+
+    def find(self, r):
+        return next(iter(self.all(r)), None)
 
 
 def _kind(acc):
@@ -291,14 +297,18 @@ def _fetch(acc, there, kinds):
 def exchange(acc, there):
     """Daily Mixy a playlisty. Vrací (změna na kartě Domů, změna playlistů)."""
     with _lock:
-        a = _fetch(acc, there, ("mixy", "playlisty"))
+        a = _fetch(acc, there, ("mixy", "playlisty", "srdce"))
+        f = merge_favs()
+        if f:
+            library.mark_favs()
+        _upload(acc, "srdce")
         rows = home.load()
         home.daily(home.source(rows))
         publish_mixes(rows)
         _upload(acc, "mixy")
         b = lists(rows)
         _upload(acc, "playlisty")
-        return a or b, b
+        return a or b or f, b or f
 
 
 # --- Daily Mixy ---
@@ -383,6 +393,107 @@ def lists(rows):
         store.write_json(f, {**_head(), "lists": {k: _dump(v) for k, v in sorted(st.items())}})
     store.write_json(_path("videne.json"), sh)
     return bool(writes or gone or ren)
+
+
+# --- srdíčka: oblíbené skladby, jen pro AudioForge ---
+def fid(r):
+    """Klíč oblíbené skladby. Bez interpreta by se „Track 01“ pletlo, proto rozhoduje složka a soubor."""
+    return rkey(r) if r.artist or not r.file else "f:" + fold("/".join(r.file.split("/")[-2:]))
+
+
+class Favs:
+    """{klíč: (čas, zapnuto, Ref)}; vypnuté srdíčko se pamatuje, aby se z jiného zařízení nevrátilo."""
+    def __init__(self, songs):
+        self.songs, self.files = songs, Files(2, True)
+        for i, (_ts, _on, r) in songs.items():
+            if r.file:
+                self.files.add(r.file, r.sec, rkey(r), i)
+
+    def match(self, r):
+        """Klíče téže skladby; víc jich je, když ji jedno zařízení znalo jen podle souboru."""
+        return [x for x in dict.fromkeys([fid(r)] + self.files.all(r)) if x in self.songs]
+
+    def on(self, r):
+        m = self.match(r)
+        return bool(m) and max(self.songs[i][:2] for i in m)[1]
+
+    def toggled(self, r, now):
+        m = self.match(r)
+        ts = max([now] + [self.songs[i][0] + 1 for i in m])
+        return Favs({**self.songs, **{i: (ts, not self.on(r), self.songs[i][2] if i in self.songs else r) for i in m or [fid(r)]}})
+
+    def list(self):
+        """Oblíbené od nejnovější."""
+        return [r for _ts, on, r in sorted(self.songs.values(), key=lambda x: -x[0]) if on and self.on(r)]
+
+
+def join_favs(maps):
+    out = {}
+    for m in maps:
+        for i, x in m.items():
+            if i not in out or x[:2] > out[i][:2]:
+                out[i] = x
+    return out
+
+
+_fav, _fl = None, threading.RLock()
+
+
+def _fav_map(d):
+    out = {}
+    for i, x in (d.get("songs") or {}).items() if isinstance(d.get("songs"), dict) else ():
+        r = _mk(x[2:]) if isinstance(x, list) and len(x) > 6 else None
+        if r and isinstance(x[0], int):
+            out[i] = (x[0], bool(x[1]), r)
+    return out
+
+
+def favs():
+    global _fav
+    with _fl:
+        if _fav is None:
+            d = store.read_json(_path(own("srdce")), {})
+            _fav = Favs(_fav_map(d if isinstance(d, dict) else {}))
+        return _fav
+
+
+def _set_favs(f):
+    global _fav
+    with _fl:
+        _fav = f
+        store.write_json(_path(own("srdce")), {**_head(), "songs": {i: [ts, on, *r] for i, (ts, on, r) in sorted(f.songs.items())}})
+
+
+def merge_favs():
+    """Přidá srdíčka z ostatních zařízení; vlastní soubor pak obsahuje všechno. Vrací, jestli se něco změnilo."""
+    with _fl:
+        old = favs().songs
+        new = join_favs([old] + [_fav_map(d) for d in _others("srdce")])
+        if new == old:
+            return False
+        _set_favs(Favs(new))
+        return True
+
+
+def is_fav(t):
+    return t is not None and not getattr(t, "live", False) and favs().on(ref(t))
+
+
+def toggle_fav(t):
+    with _fl:
+        _set_favs(favs().toggled(ref(t), now_ms()))
+        return favs().on(ref(t))
+
+
+def fav_tracks(rows=None):
+    """Oblíbené, které jdou na tomto počítači přehrát: (skladby, řádky knihovny)."""
+    l = favs().list()
+    if not l:
+        return [], []
+    ix = Index(home.load() if rows is None else rows)
+    ts = {t.path: t for t in map(ix.track, l) if t is not None}
+    rs = {r.path: r for r in map(ix.row, l) if r is not None}
+    return list(ts.values()), list(rs.values())
 
 
 # --- pokračování tam, kde se skončilo ---

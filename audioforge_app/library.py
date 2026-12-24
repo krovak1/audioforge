@@ -44,6 +44,9 @@ def connect():
         db.execute("ALTER TABLE tracks ADD COLUMN tagged INT DEFAULT 1")
         db.execute("ALTER TABLE tracks ADD COLUMN dup INT DEFAULT 0")
         db.commit()
+    if "fav" not in have:
+        db.execute("ALTER TABLE tracks ADD COLUMN fav INT DEFAULT 0")
+        db.commit()
     return db
 
 
@@ -113,6 +116,21 @@ def scan(roots, progress=None, stop=lambda: False):
         db.close()
 
 
+def mark_favs(db=None):
+    """Zapíše srdíčka ke skladbám knihovny, aby podle nich šlo vybírat."""
+    from . import share
+    own, f = db is None, share.favs()
+    db = db or connect()
+    try:
+        rows = db.execute("SELECT path,title,artist,duration,fav FROM tracks").fetchall()
+        on = {r[0] for r in rows if f.on(share.Ref(r[2] or "", r[1] or "", "", int(r[3] or 0), "", share.file_of(r[0])))} if f.songs else set()
+        db.executemany("UPDATE tracks SET fav=? WHERE path=?", [(int(r[0] in on), r[0]) for r in rows if bool(r[4]) != (r[0] in on)])
+        db.commit()
+    finally:
+        if own:
+            db.close()
+
+
 # --- složky z cloudu ---
 def _sub(cid, root):
     """Vzor LIKE pro všechno pod složkou v cloudu."""
@@ -148,7 +166,8 @@ def remove_cloud(cid, path):
 
 
 def _name(path):
-    return fold(posixpath.basename(path.replace("\\", "/")))
+    """Album a soubor: „1 - Intro.mp3“ má kdekdo, i se složkou už je to ono."""
+    return fold("/".join([x for x in path.replace("\\", "/").split("/") if x][-2:]))
 
 
 def pair(db):
@@ -158,23 +177,23 @@ def pair(db):
     here, there = [r for r in rows if not is_cloud(r[0])], [r for r in rows if is_cloud(r[0])]
     dup = set()
     if here and there:
-        files, same, song = share.Files(), {}, {}
+        files, song = share.Files(2), {}
 
         def ref(r):
             return share.Ref(r[2] or "", r[1] or "", "", int(r[4] or 0), "", share.file_of(r[0]))
         for r in here:
             x = ref(r)
             files.add(x.file, x.sec, share.rkey(x), r[0])
-            same.setdefault((_name(r[0]), r[5]), r[0])
             if r[1] and r[2]:
                 song.setdefault((fold(r[2]), fold(r[1]), fold(r[3])), (r[0], r[4] or 0))
         for r in there:
             s = song.get((fold(r[2]), fold(r[1]), fold(r[3]))) if r[1] and r[2] else None
-            p = same.get((_name(r[0]), r[5])) or (s[0] if s and abs(s[1] - (r[4] or 0)) <= 3 else None) or files.find(ref(r))
+            p = (s[0] if s and abs(s[1] - (r[4] or 0)) <= 3 else None) or files.find(ref(r))
             if p:
                 dup |= {p, r[0]}
     db.executemany("UPDATE tracks SET dup=? WHERE path=?", [(int(r[0] in dup), r[0]) for r in rows if bool(r[6]) != (r[0] in dup)])
     db.commit()
+    mark_favs(db)
 
 
 def scan_cloud(progress=lambda stage, n, total: None, stop=lambda: False):

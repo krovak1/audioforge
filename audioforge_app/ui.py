@@ -10,7 +10,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
                              QMessageBox, QPushButton, QStackedWidget, QStyleFactory, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import i18n, library, lastfm, player, playlistio, skins, soundcloud, store, tags, theme, workers
+from . import i18n, library, lastfm, player, playlistio, share, skins, soundcloud, store, tags, theme, workers
 from .classic import ClassicWindow
 from .config import APP_NAME, CHANNEL, VERSION
 from .dialogs import IdentifyDialog, JumpDialog, TagDialog
@@ -74,10 +74,11 @@ class DeckBar(QWidget):
         self.rep = tool("repeat", _("Opakovat"), self.do_repeat, 21, True)
         self.dj = tool("disc", "Auto DJ", self.do_dj, 21, True)
         self.eq = tool("eq", _("Ekvalizér"), lambda: app.go("eq"), 21)
-        self.love = tool("heart", _("Oblíbené na Last.fm"), self.pl.love, 21)
+        self.love = tool("heart", _("Přidat k oblíbeným"), self.pl.love, 21)
+        self.addp = tool("plus", _("Přidat hrající skladbu do playlistu"), self.add_playing, 21)
         self.rec = tool("rec", _("Nahrávat rádio do MP3"), app.toggle_rec, 21)
         self.text = tool("lyrics", _("Text skladby a zpět") + " (T)", app.show_lyrics, 21)
-        for w in (self.shuf, self.rep, self.dj, self.eq, self.text, self.love, self.rec):
+        for w in (self.shuf, self.rep, self.dj, self.eq, self.text, self.love, self.addp, self.rec):
             r.addWidget(w)
         r.addStretch(2)
         self.mute = tool("volume", _("Ztlumit"), self.do_mute, 20)
@@ -103,6 +104,12 @@ class DeckBar(QWidget):
         self.pl.changed.connect(self.refresh)
         self.pl.stateChanged.connect(lambda _s: self.refresh())
         self.pl.loved.connect(lambda _b: self.paint_icons())
+
+    def add_playing(self):
+        t = self.pl.current
+        if t is None:
+            return self.app.toast(_("Teď nic nehraje."))
+        styled_menu(self, self.app.save_menu([t])).exec(self.addp.mapToGlobal(self.addp.rect().bottomLeft()))
 
     def do_seek(self):
         t = self.pl.current
@@ -152,6 +159,8 @@ class DeckBar(QWidget):
         put(self.dj, "disc", self.pl.dj)
         put(self.eq, "eq", store.get("eq_on"))
         put(self.love, "heart", self.pl.is_loved, fill=self.pl.is_loved)
+        self.love.setToolTip(_("Odebrat z oblíbených") if self.pl.is_loved else _("Přidat k oblíbeným"))
+        put(self.addp, "plus", False)
         t = self.pl.current
         rec = bool(self.app.pages.get("radio") and self.app.pages["radio"].recs)
         put(self.rec, "rec", rec or bool(t and t.live))
@@ -438,11 +447,15 @@ class MainWindow(QMainWindow):
     def dropEvent(self, e):
         self.add_paths([u.toLocalFile() or u.toString() for u in e.mimeData().urls()], play=self.pl.state == "stopped")
 
+    def save_menu(self, ts):
+        """Uložené playlisty, do kterých jde skladby přidat."""
+        return [(None, f[:-5], lambda f=f: self.pages["list"].add_to_saved(ts, os.path.join(playlist_dir(), f)))
+                for f in sorted(os.listdir(playlist_dir()), key=str.lower) if f.endswith(".m3u8")] \
+            + [("plus", _("Nový playlist…"), lambda: self.pages["list"].add_to_saved(ts))]
+
     def track_menu(self, ts, pos, where):
         if not ts:
             return
-        saved = [(None, f[:-5], lambda f=f: self.pages["list"].add_to_saved(ts, os.path.join(playlist_dir(), f)))
-                 for f in sorted(os.listdir(playlist_dir())) if f.endswith(".m3u8")]
         files = [t for t in ts if t.kind == "file"]
         m = []
         if where == "playlist":
@@ -450,7 +463,10 @@ class MainWindow(QMainWindow):
         else:
             m += [("play", _("Přehrát"), lambda: self.pl.replace(ts)), ("plus", _("Přidat do playlistu"), lambda: self.pl.add(ts)),
                   ("next", _("Přehrát jako další"), lambda: self.pl.add(ts, at=self.pl.index() + 1))]
-        m.append(("list", _("Uložit do playlistu"), saved + [("plus", _("Nový playlist…"), lambda: self.pages["list"].add_to_saved(ts))]))
+        m.append(("list", _("Uložit do playlistu"), self.save_menu(ts)))
+        songs = [t for t in ts if not t.live]
+        if songs:
+            m.append(("heart", _("Odebrat z oblíbených") if all(share.is_fav(t) for t in songs) else _("Přidat k oblíbeným"), lambda: self.pl.love(songs)))
         m.append(None)
         if ts[0].kind in ("file", "dav", "sc"):
             m.append(("turn", _("Do DJ pultu"), [(None, f"Deck {n}", lambda i=i: self.to_deck(i, ts[0])) for i, n in enumerate("AB")]))

@@ -260,6 +260,18 @@ def test_share():
     st, sh, w, gone, ren = share.step({"X": [a]}, {}, {}, [{"x": P("X", 5, False, [c, d])}], has, 80, "PC")
     assert ren == {"X": "X (PC)"} and w == {"X": [c, d]} and st["x (pc)"].songs == [a]
 
+    # srdíčka: rozhoduje poslední klepnutí a stejná skladba se pozná i bez značek
+    F = lambda *m: share.Favs(share.join_favs(m))         # noqa: E731
+    one, raw = R("Já", "A", "", 100, "", "H/K/D/a.mp3"), R("", "a", "", 100, "", "K/D/a.mp3")
+    pc = F().toggled(one, 10)
+    assert pc.on(one) and pc.on(raw) and pc.list() == [one] and not pc.on(R("", "a", "", 100, "", "Jiný/E/a.mp3")._replace(sec=300))
+    assert not pc.on(R("Jiný", "B", "", 100, "", "H/K/D/a.mp3"))       # stejný soubor, ale jiná skladba
+    tel = F(pc.songs).toggled(raw, 20)
+    assert not tel.on(one) and not F(pc.songs, tel.songs).on(one) and F(tel.songs, pc.songs).list() == []
+    assert F(tel.songs).toggled(one, 5).on(one)               # hodiny pozadu nevadí
+    two = F(F().toggled(raw, 10).songs, F().toggled(one, 30).songs)
+    assert len(two.songs) == 2 and two.toggled(raw, 40).list() == [] and share.fid(raw) != share.fid(one)
+
     # celé kolo přes server
     S = os.path.abspath(os.path.join(os.sep, "s"))
     root = os.path.join(TMP, "dav3")
@@ -298,6 +310,12 @@ def test_share():
     history.sync()
     mine = json.load(open(os.path.join(tp, f"playlisty-{history.device()}.json"), encoding="utf-8"))["lists"]
     assert mine["do/auta"]["del"] and not os.path.exists(os.path.join(tracktable.playlist_dir(), "Do_auta.m3u8"))
+    put("srdce", songs={"kapela 2|pisen - 4": [9, True, *sg([4])[0], ""]})
+    share.toggle_fav(home.tracks(rows)[0])
+    history.sync()
+    mine = json.load(open(os.path.join(tp, f"srdce-{history.device()}.json"), encoding="utf-8"))["songs"]
+    assert len(mine) == 2 and {r.title for r in home.load() if r.fav} == {"Píseň - 4", rows[0].title}, mine
+    assert {t.path for t in share.fav_tracks()[0]} == {os.path.join(S, "4.mp3"), rows[0].path}
     # fronta: z telefonu sem, ale jen když je novější a tam už se nehraje
     now = share.now_ms()
     q = dict(index=2, pos=61500, flow=False, songs=sg([5]) + [["Nikdo", "Nemám", "", 1, ""]] + sg([6, 7]) + [["Cloud", "C", "", 9, "dav:127.0.0.1/a/č.mp3"]])
@@ -353,6 +371,10 @@ def test_cloud_library():
     tone("dav4/Mimo/x.mp3", 2)
     with open(os.path.join(root, "Hudba", "Deska", "cover.jpg"), "wb") as f:
         f.write(b"obal")
+    # stejně pojmenovaný a stejně velký soubor jiného interpreta není duplicita
+    for who in ("AAAA", "BBBB"):
+        tags.write(tone(f"dav4/Mimo/{who}/{who}/1 - Píseň.mp3", 2), {"title": "Píseň", "artist": who, "album": who})
+    shutil.copytree(os.path.join(root, "Mimo", "AAAA"), os.path.join(TMP, "mistni2", "AAAA"))
     here = os.path.join(TMP, "mistni", "Deska")
     shutil.copytree(os.path.join(root, "Hudba", "Deska"), here)
     port, seen = make_dav(root)
@@ -396,11 +418,15 @@ def test_cloud_library():
         library.remove_cloud(cid, "/Hudba")
         assert library.stats("cloud")[0] == 0 and library.stats()[0] == 2 and not store.get("cloud_library")
         library.add_cloud(cid, "/")
-        assert library.scan_cloud()[0] == 4
+        library.scan([os.path.join(TMP, "mistni2")])
+        assert library.scan_cloud()[0] == 6
+        got = {(t.artist, t.kind) for t in library.tracks("Píseň")}
+        assert got == {("AAAA", "file"), ("BBBB", "dav")}, got
     finally:
         webdav.remove_account(cid)
         store.put("home_from", "local_first")
         library.remove_root(os.path.join(TMP, "mistni"))
+        library.remove_root(os.path.join(TMP, "mistni2"))
     assert library.stats()[0] == 0 and not store.get("cloud_library")
 
 

@@ -91,6 +91,18 @@ def paint_flow(p, r):
         p.drawPath(path)
 
 
+def paint_heart(p, r):
+    g = QLinearGradient(QPointF(r.topLeft()), QPointF(r.bottomRight()))
+    g.setColorAt(0, QColor("#f472b6"))
+    g.setColorAt(1, QColor("#be123c"))
+    p.fillRect(r, g)
+    s, x, y = r.width() * .5, r.x() + r.width() * .25, r.y() + r.height() * .27
+    h = QPainterPath(QPointF(x + s / 2, y + s * .92))
+    h.cubicTo(x - s * .3, y + s * .45, x + s * .08, y - s * .22, x + s / 2, y + s * .2)
+    h.cubicTo(x + s * .92, y - s * .22, x + s * 1.3, y + s * .45, x + s / 2, y + s * .92)
+    p.fillPath(h, QColor("#ffffff"))
+
+
 def paint_cover(p, r, it, ready, radius=11, strip=True):
     """Jeden obal, čtyři obaly, nebo barevný čtverec s iniciálami."""
     p.save()
@@ -98,8 +110,8 @@ def paint_cover(p, r, it, ready, radius=11, strip=True):
     path = QPainterPath()
     path.addRoundedRect(QRectF(r), radius, radius)
     p.setClipPath(path)
-    if it["kind"] == "flow":
-        paint_flow(p, r)
+    if it["kind"] in ("flow", "fav"):
+        (paint_flow if it["kind"] == "flow" else paint_heart)(p, r)
         p.restore()
         return
     pms = [COVERS.get(c, ready) for c in it["covers"]]
@@ -620,7 +632,7 @@ class HomePage(Page):
         self.gen += 1
         gen, seed = self.gen, self.seed
         text = {"various": _("Různí interpreti"), "mix": _("{n} namátkou"), "best": self.best_text(), "styles": self.style_names(),
-                "flow": _("Proud"), "flow_sub": _("Hudba podle vás, která nekončí")}
+                "flow": _("Proud"), "fav": _("Oblíbené"), "flow_sub": _("Hudba podle vás, která nekončí")}
 
         def done(d):
             if gen == self.gen:

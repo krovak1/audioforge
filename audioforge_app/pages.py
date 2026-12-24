@@ -9,7 +9,7 @@ from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit,
                              QListWidget, QListWidgetItem, QMessageBox, QScrollArea, QSplitter, QVBoxLayout, QWidget)
 
-from . import autodj, dsp, lastfm, library, mscrob, playlistio, skins, soundcloud, store, theme, webdav, workers
+from . import autodj, dsp, lastfm, library, mscrob, playlistio, share, skins, soundcloud, store, theme, webdav, workers
 from .dialogs import CloudDialog, SkinDialog
 from .djwidgets import MixBar, Platter
 from .i18n import tr as _
@@ -59,6 +59,9 @@ def ask(parent, text):
     return QMessageBox.question(parent, "AudioForge", text) == QMessageBox.StandardButton.Yes
 
 
+FAV = "fav:"         # Oblíbené mezi uloženými playlisty
+
+
 class PlaylistPage(Page):
     def __init__(self, app):
         super().__init__(app, _("Playlist"))
@@ -66,6 +69,7 @@ class PlaylistPage(Page):
         self.share_t.setSingleShot(True)
         self.share_t.timeout.connect(lambda: self.pl.sync_history(True))
         self.pl.listsChanged.connect(lambda: self.load_saved(self.saved.currentText(), False))
+        self.pl.favs.connect(lambda: self.load_saved(self.saved.currentText(), False))
         self.saved = QComboBox()
         self.saved.setMinimumWidth(190)
         self.saved.activated.connect(self.open_saved)
@@ -170,6 +174,8 @@ class PlaylistPage(Page):
         self.app.pages["home"].dirty()
         self.saved.clear()
         self.saved.addItem(_("Uložené playlisty"))
+        if share.favs().list():
+            self.saved.addItem("♥ " + _("Oblíbené"), FAV)
         for f in sorted(os.listdir(playlist_dir()), key=str.lower):
             if f.lower().endswith(".m3u8"):
                 self.saved.addItem(f[:-5], os.path.join(playlist_dir(), f))
@@ -177,13 +183,15 @@ class PlaylistPage(Page):
 
     def open_saved(self, i):
         p = self.saved.itemData(i)
-        if p:
+        if p == FAV:
+            workers.run(lambda: share.fav_tracks()[0], lambda ts: self.pl.replace(ts, play=False))
+        elif p:
             self.pl.replace(playlistio.load(p), play=False)
 
     def save_as(self):
         if not self.pl.items:
             return
-        cur = self.saved.currentText() if self.saved.currentIndex() > 0 else ""
+        cur = self.saved.currentText() if self.saved.currentIndex() > 0 and self.saved.currentData() != FAV else ""
         n, ok = QInputDialog.getText(self, _("Uložit playlist"), _("Název playlistu:"), text=cur)
         n = safe_name(n) if n.strip() else ""
         if ok and n:
@@ -207,7 +215,9 @@ class PlaylistPage(Page):
 
     def del_saved(self):
         p = self.saved.currentData()
-        if p and ask(self, _("Smazat uložený playlist „{n}“? Hudba zůstane.").format(n=self.saved.currentText())):
+        if p == FAV:
+            self.app.toast(_("Oblíbené se skládají ze srdíček. Skladbu odeberete klepnutím na srdíčko."))
+        elif p and ask(self, _("Smazat uložený playlist „{n}“? Hudba zůstane.").format(n=self.saved.currentText())):
             os.remove(p)
             self.load_saved()
         elif not p:

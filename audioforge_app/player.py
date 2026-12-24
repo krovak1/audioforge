@@ -18,6 +18,7 @@ class Player(QObject):
     listChanged = pyqtSignal()
     analysis = pyqtSignal(object)       # hotový rozbor skladby pro Auto DJ
     loved = pyqtSignal(bool)
+    favs = pyqtSignal()                 # změnil se seznam oblíbených
     toast = pyqtSignal(str)
     lastfmChanged = pyqtSignal()
     mixing = pyqtSignal(bool)
@@ -37,6 +38,10 @@ class Player(QObject):
         self.cover, self.dj, self.dj_info = None, False, {}
         self.info, self.live = {}, ("", "")
         self.is_loved = False
+        self.fav_t = QTimer(self)               # srdíčka se do cloudu pošlou chvíli po posledním klepnutí
+        self.fav_t.setSingleShot(True)
+        self.fav_t.timeout.connect(lambda: self.sync_history(True))
+        self.listsChanged.connect(self.fav_changed)
         self.dj_from = self.dj_start = 0.0      # odkud v Auto DJ hraje aktuální a začne další skladba
         self.console = None                     # DJ pult, když zrovna ovládá zvuk
         self.engine = e = Engine(c["volume"] / 100, c["device"])
@@ -430,7 +435,7 @@ class Player(QObject):
         self.dj_from, self.dj_start = self.dj_start if t is self.next_track else 0.0, 0.0
         self.current, self.next_track = t, None
         self.ptoken += 1
-        self.live, self.info, self.cover, self.is_loved = ("", ""), {}, None, False
+        self.live, self.info, self.cover, self.is_loved = ("", ""), {}, None, share.is_fav(t)
         self.changed.emit()
         self._load_cover(t)
         self._begin_scrobble()
@@ -657,8 +662,7 @@ class Player(QObject):
         def ok(r):
             if self.shown()[:2] != (title, artist):
                 return
-            img, self.is_loved, _n = r
-            self.loved.emit(self.is_loved)
+            img = r[0]
             if img and self.cover is None and not t.cover or img and t.live and all(self.live):
                 from .net import fetch
 
@@ -669,15 +673,25 @@ class Player(QObject):
                 workers.run(lambda: fetch(img), got, pool="images")
         workers.run(job, ok)
 
-    def love(self):
-        title, artist, _a = self.shown()
-        if not lastfm.logged() or not (artist and title):
-            self.toast.emit(_("Pro srdíčka se přihlaste k Last.fm."))
+    def love(self, tracks=None):
+        """Srdíčko: vlastní oblíbené skladby AudioForge, společné s mobilem. Na Last.fm nejdou."""
+        ts = [t for t in (tracks or [self.current]) if t is not None and not t.live]
+        if not ts:
+            self.toast.emit(_("Srdíčko jde dát skladbě, ne rádiu."))
             return
-        on = not self.is_loved
-        self.is_loved = on
-        self.loved.emit(on)
-        workers.run(lambda: lastfm.love(artist, title, on), None, lambda e: self.toast.emit(f"Last.fm: {e}"))
+        on = not all(share.is_fav(t) for t in ts)
+        for t in ts:
+            if share.is_fav(t) != on:
+                share.toggle_fav(t)
+        self.fav_changed()
+        self.toast.emit(_("Přidáno k oblíbeným") if on else _("Odebráno z oblíbených"))
+        self.favs.emit()
+        self.fav_t.start(5000)
+        workers.run(library.mark_favs, pool="serial")
+
+    def fav_changed(self):
+        self.is_loved = share.is_fav(self.current)
+        self.loved.emit(self.is_loved)
 
     def _second(self):
         now, pos = time.monotonic(), self.position()

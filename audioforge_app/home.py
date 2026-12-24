@@ -12,7 +12,7 @@ from .tags import Track
 
 
 
-class Row(namedtuple("Row", COLS + ("mtime", "added", "plays", "last"))):
+class Row(namedtuple("Row", COLS + ("mtime", "added", "plays", "last", "fav"), defaults=(0,))):
     __slots__ = ()
 
     @property
@@ -161,7 +161,7 @@ def pick(pool, n, rng, now=0.0, loose=False):
     """Náhodně, ale častěji to, co posluchač hraje. Od interpreta i z alba jen pár skladeb a ne za sebou.
     loose: malá knihovna, radši opakovat interprety než mít krátký mix."""
     def weight(r):
-        w = 1 + min(r.plays or 0, 20) * .5
+        w = 1 + min(r.plays or 0, 20) * .5 + (6 if r.fav else 0)
         return w * (.3 if now - (r.last or 0) < 86400 else 1)
     order = sorted(pool, key=lambda r: rng.random() ** (1 / weight(r)), reverse=True)
     out, seen = [], set()
@@ -270,7 +270,7 @@ def themes(pool):
 def _make_daily(rows, day, now):
     rng, pool = random.Random(day), told(rows)
     # oblíbené styly mají větší šanci, ale každý den to vyjde jinak
-    th = sorted(themes(pool), key=lambda t: rng.random() ** (1 / sum(1 + 2 * min(r.plays or 0, 20) for r in t[3]) ** .5), reverse=True)
+    th = sorted(themes(pool), key=lambda t: rng.random() ** (1 / sum(1 + 2 * min(r.plays or 0, 20) + (20 if r.fav else 0) for r in t[3]) ** .5), reverse=True)
     used, per, out = Counter(), Counter(), []
 
     def take(rs, g, k, d, n=MIX_LEN, loose=False):
@@ -331,13 +331,14 @@ def stream(rows, last, skips, n, rng, now):
     st = styles(pool)
     who, liked = Counter(), Counter()
     for r in pool:
-        if r.plays:
-            who[lead(r)] += min(r.plays, 30)
-            liked[st[r.path]] += min(r.plays, 30)
+        n0 = min(r.plays or 0, 30) + (10 if r.fav else 0)      # srdíčko platí jako deset poslechů interpreta i stylu
+        if n0:
+            who[lead(r)] += n0
+            liked[st[r.path]] += n0
 
     def weight(r):
         a, age = lead(r), now - (r.last or 0)
-        w = 1 + 2.4 * who[a] ** .5 + (.5 * liked[st[r.path]] ** .5 if st[r.path] else 0) + .3 * min(r.plays or 0, 20)
+        w = 1 + 2.4 * who[a] ** .5 + (.5 * liked[st[r.path]] ** .5 if st[r.path] else 0) + .3 * min(r.plays or 0, 20) + (4 if r.fav else 0)
         rest = 1 if not r.last else .01 if age < 14400 else .15 if age < 86400 else .5 if age < 7 * 86400 else 1.2
         return w * rest * .5 ** min(skips.get(a, 0), 6)
     used = {r.path for r in last}
@@ -479,6 +480,10 @@ def build(seed, folder, text):
     good = {r.path for r in told(pool)}
     best = [a for a in fresh if any(r.path in good for r in a["rows"])] or fresh       # náhodně jen alba s vyplněnými značkami
     lists = saved(rows, folder)
+    from . import share
+    ts, rs = share.fav_tracks(rows)
+    if ts:
+        lists.insert(0, {**item("fav", "fav", text["fav"], ", ".join(names(rs)), rs), "tracks": ts})
     rng, now = random.Random(seed), time.time()
     out = []
     gs = None

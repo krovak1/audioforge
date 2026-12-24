@@ -530,6 +530,36 @@ def test_cloud_library():
         lib.reload()
 
 
+def heart_checks(rows):
+    """Srdíčko u hrající skladby, Oblíbené na Domů i v playlistech, přidání hrající skladby do playlistu."""
+    from audioforge_app import home, playlistio, share
+    from audioforge_app.tracktable import playlist_dir
+    pl, pg, ts = W.pl, W.pages["home"], home_tracks(rows[:3])
+    pl.items = ts
+    pl._set_current(ts[1])
+    assert not pl.is_loved
+    W.deck.love.click()
+    assert pl.is_loved and share.is_fav(ts[1]) and not share.is_fav(ts[0])
+    wait(lambda: [r.path for r in home.load() if r.fav] == [ts[1].path])
+    pg.dirty()
+    W.go("home")
+    wait(lambda: pg.data["lists"] and pg.data["lists"][0]["kind"] == "fav")
+    assert [t.path for t in pg.data["lists"][0]["tracks"]] == [ts[1].path]
+    assert W.pages["list"].saved.itemText(1) == "♥ Oblíbené"
+    f = os.path.join(playlist_dir(), "Zkouška.m3u8")
+    playlistio.save(f, [], relative=False)
+    next(x for x in W.save_menu([pl.current]) if x[1] == "Zkouška")[2]()
+    assert [t.path for t in playlistio.load(f)] == [ts[1].path]
+    os.remove(f)
+    pl.love()
+    assert not pl.is_loved and share.favs().list() == []
+    wait(lambda: not any(r.fav for r in home.load()))
+    pl.fav_t.stop()
+    pl.items, pl.current = [], None
+    pl.history.clear()
+    W.pages["list"].load_saved()
+
+
 def resume_checks(rows):
     """Fronta z telefonu se převezme a přehrávání začne na stejném místě; při hraní se nic nepřepíše."""
     from audioforge_app import share
@@ -747,6 +777,7 @@ def test_home():
     flow_checks(pg, rows)
     best_checks(pg, rows)
     resume_checks(rows)
+    heart_checks(rows)
     # velikosti
     hs = {}
     for k, *_x in home_page.VIEWS:

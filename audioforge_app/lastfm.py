@@ -145,10 +145,6 @@ def now_playing(artist, track, album="", duration=0):
          duration=int(duration) or None)
 
 
-def love(artist, track, on=True):
-    call("track.love" if on else "track.unlove", auth=True, post=True, artist=artist, track=track)
-
-
 def _aslist(x):
     return x if isinstance(x, list) else [x] if x else []
 

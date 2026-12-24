@@ -1,5 +1,11 @@
 # Změny
 
+## 1.5.0 – 24. 12. 2026
+
+- **Srdíčko** u hrající skladby je teď vaše vlastní, neposílá se na Last.fm. Oblíbené jsou na Domů a mezi uloženými playlisty a přes připojený cloud jsou společné s mobilem.
+- **Lepší doporučování:** oblíbené skladby, jejich interpreti a styly mají větší váhu v Proudu, Daily Mixech a náhodných playlistech.
+- **Přidat do playlistu:** tlačítko plus vedle srdíčka přidá právě hrající skladbu do uloženého nebo nového playlistu.
+
 ## 1.4.0 – 24. 12. 2026
 
 - **Složky z cloudu v knihovně:** na kartě Cloud otevřete složku a klepněte na Přidat do knihovny. Hudba z pCloudu, OneDrivu nebo WebDAVu je pak v Knihovně, na Domů, v Daily Mixech i v Proudu a hraje se bez stahování.
