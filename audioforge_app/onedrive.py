@@ -1,5 +1,6 @@
 """OneDrive přes Microsoft Graph, hudba jen pro čtení. Přihlášení proběhne v prohlížeči (PKCE). Bez Qt."""
 import base64
+import datetime
 import hashlib
 import http.server
 import json
@@ -161,14 +162,21 @@ def _item(path):
     return "/me/drive/root:/" + urllib.parse.quote(p) + ":" if p else "/me/drive/root"
 
 
-def listdir(acc, path="/"):
-    """[(jméno, cesta, složka?, velikost)] – složky první."""
-    out, url = [], _item(path) + "/children?$top=200&$select=name,size,folder,file"
+def _time(s):
+    try:
+        return datetime.datetime.fromisoformat((s or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def listing(acc, path="/"):
+    """[(jméno, cesta, složka?, velikost, čas změny)] – složky první."""
+    out, url = [], _item(path) + "/children?$top=200&$select=name,size,folder,file,lastModifiedDateTime"
     base = "/" + path.strip("/")
     while url:
         d = _get(acc, url)
         for i in d.get("value", []):
-            out.append((i["name"], base.rstrip("/") + "/" + i["name"], "folder" in i, int(i.get("size") or 0)))
+            out.append((i["name"], base.rstrip("/") + "/" + i["name"], "folder" in i, int(i.get("size") or 0), _time(i.get("lastModifiedDateTime"))))
         url = d.get("@odata.nextLink")
     return sorted(out, key=lambda x: (not x[2], x[0].lower()))
 

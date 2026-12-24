@@ -655,7 +655,7 @@ class MainWindow(QMainWindow):
         self.classic.hide()
         for r in list(self.pages["radio"].recs.values()):
             r.stop()
-        self.pages["lib"].stop = True
+        self.pages["lib"].stop = self.pages["lib"].cloud_stop = True
         if self.keys:
             self.keys.off()
         self.pl.quit()

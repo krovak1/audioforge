@@ -4,6 +4,7 @@ Přehrávač čte vzdálené soubory přes http://127.0.0.1:PORT/TOKEN/…, tak�
 neobjeví v příkazové řádce ffmpegu a funguje přetáčení (Range). Bez Qt.
 """
 import base64
+import email.utils
 import http.server
 import io
 import posixpath
@@ -82,14 +83,26 @@ def _password(cid):
 
 def listdir(acc, path="/", password=None):
     """[(jméno, cesta, složka?, velikost)] – složky první."""
+    return [x[:4] for x in listing(acc, path, password)]
+
+
+def _time(s):
+    try:
+        return email.utils.parsedate_to_datetime(s).timestamp() if s else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def listing(acc, path="/", password=None):
+    """[(jméno, cesta, složka?, velikost, čas změny)] – složky první."""
     if acc.get("type") == "onedrive":
         from . import onedrive
         try:
-            return onedrive.listdir(acc, path)
+            return onedrive.listing(acc, path)
         except onedrive.OneDriveError as e:
             raise DavError(str(e)) from e
     body = (b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/>'
-            b'<d:getcontentlength/></d:prop></d:propfind>')
+            b'<d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>')
     path = "/" + path.strip("/") + ("/" if path.strip("/") else "")
     try:
         with _req(acc, path, "PROPFIND", {"Depth": "1", "Content-Type": "application/xml"}, body, password) as r:
@@ -112,7 +125,7 @@ def listdir(acc, path="/", password=None):
             continue
         isdir = resp.find(".//{DAV:}resourcetype/{DAV:}collection") is not None
         size = resp.findtext(".//{DAV:}getcontentlength") or "0"
-        out.append((posixpath.basename(p), p, isdir, int(size) if size.isdigit() else 0))
+        out.append((posixpath.basename(p), p, isdir, int(size) if size.isdigit() else 0, _time(resp.findtext(".//{DAV:}getlastmodified"))))
     return sorted(out, key=lambda x: (not x[2], x[0].lower()))
 
 
@@ -202,6 +215,29 @@ def read_tags(path):
     t.path, t.kind = path, "dav"
     f.seek(0)
     return t, embedded_cover(path, f)
+
+
+_dirs = {}       # obrázky ve složkách, aby se kvůli každé skladbě alba nevypisovala složka znovu
+
+
+def cover(path):
+    """Obal ze značek, jinak obrázek ze složky alba. Vrací bajty nebo None; výpadek sítě vyhodí."""
+    b = read_tags(path)[1]
+    if b:
+        return b
+    cid, p = split(path)
+    d = (cid, posixpath.dirname(p))
+    if d not in _dirs:
+        if len(_dirs) > 500:
+            _dirs.clear()
+        _dirs[d] = {n.lower(): f for n, f, isdir, size in listdir(account(cid), d[1]) if not isdir and 0 < size < 15_000_000}
+    for n in ("cover", "folder", "front", "album", "albumartsmall"):
+        for e in ("jpg", "jpeg", "png", "webp"):
+            f = _dirs[d].get(f"{n}.{e}")
+            if f:
+                with _req(account(cid), f) as r:
+                    return r.read(15_000_000)
+    return None
 
 
 # --- místní most ---
@@ -331,4 +367,7 @@ def remove_account(cid):
     onedrive.forget(cid)
     store.del_secret("dav-" + cid)
     _pw.pop(cid, None)
+    from . import library
+    for r in [r for r in store.get("cloud_library") if r["acc"] == cid]:
+        library.remove_cloud(cid, r["path"])
     store.put("clouds", [c for c in store.get("clouds") if c["id"] != cid])

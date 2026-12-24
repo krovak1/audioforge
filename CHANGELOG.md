@@ -1,5 +1,12 @@
 # Změny
 
+## 1.4.0 – 24. 12. 2026
+
+- **Složky z cloudu v knihovně:** na kartě Cloud otevřete složku a klepněte na Přidat do knihovny. Hudba z pCloudu, OneDrivu nebo WebDAVu je pak v Knihovně, na Domů, v Daily Mixech i v Proudu a hraje se bez stahování.
+- **Bez duplicit:** skladba, která je v počítači i v cloudu, se ukáže jen jednou. V Knihovně jde přepnout Vše, Počítač, nebo Cloud.
+- **Domů vybírá hudbu:** v Nastavení zvolíte hlavně počítač (výchozí), hlavně cloud, jen jedno z nich, nebo všechno stejně.
+- Značky souborů, které jsou i v počítači, se nemusí číst z cloudu, takže se velká knihovna přidá rychle.
+
 ## 1.3.1 – 24. 12. 2026
 
 - **Tlačítko Pokračovat z mobilu** na kartě Domů: pustí hudbu tam, kde jste v mobilu skončili, i když tady zrovna hraje něco jiného. Když to nejde, řekne proč.

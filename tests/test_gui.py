@@ -490,6 +490,46 @@ def best_checks(pg, rows):
     pl.history.clear()
 
 
+def test_cloud_library():
+    """Tlačítko na kartě Cloud, přepínač v Knihovně a volba v Nastavení."""
+    from audioforge_app import home, library, webdav
+    files = {"/Hudba": [("a.mp3", "/Hudba/a.mp3", False, 10, 1.0), ("Album", "/Hudba/Album", True, 0, 0.0)], "/Hudba/Album": [("b.mp3", "/Hudba/Album/b.mp3", False, 20, 1.0)],
+             "/": [("Hudba", "/Hudba", True, 0, 0.0)]}
+    keep = webdav.listing, webdav.read_tags
+    webdav.listing = lambda acc, p="/", password=None: files["/" + p.strip("/")]
+    webdav.read_tags = lambda p: (tags.Track(path=p, title=p[-5:], artist="Z cloudu", album="Al", duration=100, tagged=True, kind="dav"), None)
+    store.get("clouds").append({"id": "c1", "name": "pCloud", "user": "já", "url": "http://x/"})
+    c, lib = W.pages["cloud"], W.pages["lib"]
+    try:
+        c.fill("c1")
+        W.go("cloud")
+        c.go("/Hudba")
+        wait(lambda: len(c.ls.m.rows) == 2)
+        assert c.libb.isEnabled() and "Přidat do knihovny" in c.libb.text()
+        c.libb.click()
+        wait(lambda: library.stats("cloud")[0] == 2 and not lib.cloud_busy)
+        assert "Odebrat" in c.libb.text()
+        c.go("/Hudba/Album")
+        assert not c.libb.isEnabled()
+        W.go("lib")
+        assert lib.src.isVisible()
+        lib.src.setCurrentIndex(lib.src.findData("cloud"))
+        lib.src.activated.emit(0)
+        wait(lambda: [t.kind for t in lib.table.m.rows] == ["dav", "dav"] and lib.table.m.rows[0].artist == "Z cloudu")
+        W.pages["set"].pick_from("cloud")
+        assert [r.kind for r in home.chosen()] == ["dav", "dav"]
+        c.go("/Hudba")
+        c.libb.click()
+        assert library.stats("cloud")[0] == 0 and not store.get("cloud_library")
+    finally:
+        webdav.listing, webdav.read_tags = keep
+        W.pages["set"].pick_from("local_first")
+        store.put("lib_src", "all")
+        store.put("clouds", [x for x in store.get("clouds") if x["id"] != "c1"])
+        c.fill()
+        lib.reload()
+
+
 def resume_checks(rows):
     """Fronta z telefonu se převezme a přehrávání začne na stejném místě; při hraní se nic nepřepíše."""
     from audioforge_app import share

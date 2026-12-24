@@ -340,6 +340,70 @@ def test_share():
     store.put("q_ts", 0)
 
 
+def test_cloud_library():
+    """Složka z cloudu v knihovně: značky z místní kopie i ze sítě, duplicity, přednost, výpadek a odebrání."""
+    import shutil
+    from audioforge_app import home, library
+    root = os.path.join(TMP, "dav4")
+    a = tone("dav4/Hudba/Deska/1 - a.mp3", 2)
+    tags.write(a, {"title": "Áčko", "artist": "Kapela", "album": "Deska", "year": "1999", "genre": "Rock"})
+    tone("dav4/Hudba/Deska/2 - b.mp3", 3)
+    c = tone("dav4/Hudba/Jiná/Někdo - Céčko.mp3", 2)
+    tags.write(c, {"title": "Céčko", "artist": "Někdo", "album": "Jiná"})
+    tone("dav4/Mimo/x.mp3", 2)
+    with open(os.path.join(root, "Hudba", "Deska", "cover.jpg"), "wb") as f:
+        f.write(b"obal")
+    here = os.path.join(TMP, "mistni", "Deska")
+    shutil.copytree(os.path.join(root, "Hudba", "Deska"), here)
+    port, seen = make_dav(root)
+    acc = webdav.add_account("x", f"http://127.0.0.1:{port}/dav", "u", "h€slo")
+    cid = acc["id"]
+    try:
+        library.scan([os.path.dirname(here)])
+        assert library.add_cloud(cid, "/Hudba/Deska/") and library.add_cloud(cid, "/Hudba") and not library.add_cloud(cid, "/Hudba/Jiná")
+        assert store.get("cloud_library") == [{"acc": cid, "path": "/Hudba"}]
+        steps = []
+        assert library.scan_cloud(lambda *x: steps.append(x)) == (3, 3, "")
+        assert steps[-1] == ("tags", 0, 1), steps                   # jen jedna není v počítači, z cloudu se čte jen ona
+        assert library.scan_cloud() == (3, 0, "")
+        pre = f"dav://{cid}/Hudba/"
+        cl = {t.path: t for t in library.tracks(src="cloud")}
+        assert set(cl) == {pre + "Deska/1 - a.mp3", pre + "Deska/2 - b.mp3", pre + "Jiná/Někdo - Céčko.mp3"}
+        assert all(t.kind == "dav" for t in cl.values()) and cl[pre + "Deska/1 - a.mp3"].title == "Áčko" and cl[pre + "Jiná/Někdo - Céčko.mp3"].album == "Jiná"
+        assert [t.kind for t in library.tracks(src="local")] == ["file"] * 2 and library.stats("cloud")[0] == 3
+        assert sorted(t.kind for t in library.tracks()) == ["dav", "file", "file"]
+        assert sorted(r.kind for r in home.load()) == ["dav", "file", "file"]
+        store.put("home_from", "cloud_first")
+        assert [t.kind for t in library.tracks()] == ["dav"] * 3
+        store.put("home_from", "local")
+        assert [r.kind for r in home.source(home.chosen())] == ["file"] * 2
+        store.put("home_from", "local_first")
+        assert webdav.cover(pre + "Deska/1 - a.mp3") == b"obal"
+        assert len(library.bare()) == 1                             # rozpoznávat jde jen soubory v počítači
+        # poměr: hlavní zdroj celý, z druhého nejvýš čtvrtina
+        R = home.Row
+        mk = lambda p, n: [R(f"{p}{i}", f"t{i}", "a", f"al{i // 10}", "", 200, 1, 1, "", "", None, 0, 0, 0, 0, 0) for i in range(n)]    # noqa: E731
+        got = home.source(mk("/l/", 2000) + mk("dav://q/", 3000), "2026-01-01")
+        assert sum(r.kind == "file" for r in got) == 2000 and 400 < sum(r.kind == "dav" for r in got) <= 500
+        # změna a smazání v cloudu; výpadek nic nemaže
+        os.remove(c)
+        tone("dav4/Hudba/Nová/nova.mp3", 2)
+        assert library.scan_cloud()[:2] == (3, 1) and library.stats("cloud")[0] == 3
+        url, acc["url"] = acc["url"], "http://127.0.0.1:9/dav/"
+        n, new, err = library.scan_cloud()
+        assert (n, new) == (0, 0) and err and library.stats("cloud")[0] == 3
+        acc["url"] = url
+        library.remove_cloud(cid, "/Hudba")
+        assert library.stats("cloud")[0] == 0 and library.stats()[0] == 2 and not store.get("cloud_library")
+        library.add_cloud(cid, "/")
+        assert library.scan_cloud()[0] == 4
+    finally:
+        webdav.remove_account(cid)
+        store.put("home_from", "local_first")
+        library.remove_root(os.path.join(TMP, "mistni"))
+    assert library.stats()[0] == 0 and not store.get("cloud_library")
+
+
 def test_onedrive():
     from audioforge_app import onedrive
     import hashlib

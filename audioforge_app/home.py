@@ -10,23 +10,64 @@ from . import library, playlistio, store
 from .library import COLS, fold
 from .tags import Track
 
-Row = namedtuple("Row", COLS + ("mtime", "added", "plays", "last"))
+
+
+class Row(namedtuple("Row", COLS + ("mtime", "added", "plays", "last"))):
+    __slots__ = ()
+
+    @property
+    def kind(self):
+        return "dav" if library.is_cloud(self.path) else "file"
+
+
+# odkud Domů vybírá; „first“ = přednost, z druhého zdroje jen trochu
+FROM = [("local_first", "Hlavně počítač"), ("cloud_first", "Hlavně cloud"), ("local", "Jen počítač"), ("cloud", "Jen cloud"), ("all", "Všechno stejně")]
 MIX_LEN, MIXES, MIN_POOL = 50, 6, 15
 NOGENRE = {"", "other", "unknown", "misc", "genre", "none", "ostatni", "jine", "neznamy", "undefined", "unclassifiable", "default"}
 
 
-def load():
+def load(src="all"):
+    """Celá knihovna; skladba, která je v počítači i v cloudu, jen jednou."""
     db = library.connect()
     try:
         text = {"title", "artist", "album", "albumartist", "year", "genre"}
         sel = ",".join(c if c in ("path", "gain") else f"COALESCE({c},{chr(39) * 2 if c in text else 0})" for c in Row._fields)
-        return [Row(*r) for r in db.execute(f"SELECT {sel} FROM tracks ORDER BY path")]
+        return [Row(*r) for r in db.execute(f"SELECT {sel} FROM tracks WHERE {library.visible(src)} ORDER BY path")]
     finally:
         db.close()
 
 
 def tracks(rows):
-    return [Track(**{c: getattr(r, c) for c in COLS}, tagged=True) for r in rows]
+    return [Track(**{c: getattr(r, c) for c in COLS}, tagged=True, kind=r.kind) for r in rows]
+
+
+def chosen():
+    """Řádky knihovny podle nastavení „Domů vybírá hudbu“."""
+    m = store.get("home_from")
+    return load(m if m in ("local", "cloud") else "all")
+
+
+def source(rows, day=None):
+    """Z čeho se skládají výběry: přednostní zdroj a k němu trochu hudby z druhého (nejvýš čtvrtina, u malé knihovny víc)."""
+    m = store.get("home_from")
+    if m == "all":
+        return rows
+    first = [r for r in rows if (r.kind == "dav") == m.startswith("cloud")]
+    rest = [r for r in rows if (r.kind == "dav") != m.startswith("cloud")]
+    if m in ("local", "cloud") or not rest:
+        return first
+    if not first:
+        return rest
+    g, room = defaultdict(list), max(len(first) // 4, 300 - len(first))
+    for r in rest:
+        g[fold(r.album) or os.path.dirname(r.path)].append(r)
+    ks = sorted(g)
+    random.Random(day or datetime.date.today().isoformat()).shuffle(ks)
+    for k in ks:
+        if len(g[k]) <= room:
+            first = first + g[k]
+            room -= len(g[k])
+    return first
 
 
 def item(kind, key, title, sub, rows, covers=None):
@@ -367,7 +408,7 @@ def skipped(t, by):
 
 def flow(last, n):
     """Další skladby pro přehrávač; volat z pracovního vlákna."""
-    return tracks(stream(load(), last, skips(), n, random.Random(), time.time()))
+    return tracks(stream(source(chosen()), last, skips(), n, random.Random(), time.time()))
 
 
 def saved(rows, folder):
@@ -431,10 +472,12 @@ def layout():
 def build(seed, folder, text):
     """Všechno pro kartu Domů. text: přeložené popisky. Volá se na pozadí."""
     from . import history
-    rows = load()
+    rows = chosen()
+    pool = source(rows)
     als = albums(rows, text["various"])
-    good = {r.path for r in told(rows)}
-    best = [a for a in als if any(r.path in good for r in a["rows"])] or als       # náhodně jen alba s vyplněnými značkami
+    fresh = albums(pool, text["various"]) if len(pool) < len(rows) else als
+    good = {r.path for r in told(pool)}
+    best = [a for a in fresh if any(r.path in good for r in a["rows"])] or fresh       # náhodně jen alba s vyplněnými značkami
     lists = saved(rows, folder)
     rng, now = random.Random(seed), time.time()
     out = []
@@ -444,7 +487,7 @@ def build(seed, folder, text):
             continue
         k, its, name = x["id"], [], None
         if k == "daily":
-            its = daily(rows, names_=text["styles"])
+            its = daily(pool, names_=text["styles"])
             if its:         # Proud stojí před Daily Mixy
                 its.insert(0, item("flow", "flow", text["flow"], text["flow_sub"], []))
         elif k == "best":
@@ -452,7 +495,7 @@ def build(seed, folder, text):
         elif k == "recent":
             its = sorted((a for a in als if any(r.last for r in a["rows"])), key=lambda a: -max(r.last for r in a["rows"]))[:20]
         elif k == "added":
-            its = sorted(als, key=lambda a: (-max(r.added for r in a["rows"]) // 86400, -max(r.mtime for r in a["rows"])))[:20]
+            its = sorted(fresh, key=lambda a: (-max(r.added for r in a["rows"]) // 86400, -max(r.mtime for r in a["rows"])))[:20]
         elif k == "random":
             big = [a for a in best if len(a["rows"]) >= 4] or best
             its = rng.sample(big, min(20, len(big)))
@@ -465,12 +508,12 @@ def build(seed, folder, text):
             rs = sorted((r for r in rows if r.plays and now - (r.last or 0) > 60 * 86400), key=lambda r: (-r.plays, r.last))[:20]
             its = [item("song", r.path, r.title, r.artist, [r]) for r in rs]
         elif k == "decades":
-            for d, rs in sorted(decades(songs(rows)).items()):
+            for d, rs in sorted(decades(songs(pool)).items()):
                 if variety(rs) >= MIN_MIX:
                     m = pick(rs, MIX_LEN, rng)
                     its.append(item("mix", f"d{d}", decade_name(d), ", ".join(names(m)), m, mosaic(m)))
         else:
-            gs = genres(songs(rows)) if gs is None else gs
+            gs = genres(songs(pool)) if gs is None else gs
             want = sorted(gs, key=lambda g: -len(gs[g][1]))[:4] if k == "top_genres" else [k[6:]]
             for g in want:
                 if g in gs:
@@ -481,4 +524,4 @@ def build(seed, folder, text):
             continue
         if its:
             out.append((k, name, its))
-    return {"rows": rows, "albums": best, "lists": lists, "shelves": out}
+    return {"rows": pool, "albums": best, "lists": lists, "shelves": out}

@@ -118,6 +118,11 @@ def tail(path):
     return "/".join([x for x in path.replace("\\", "/").split("/") if x][-4:])
 
 
+def file_of(path):
+    """tail pro soubor v počítači i pro dav://účet/cesta."""
+    return tail(webdav.split(path)[1] if path.startswith("dav://") else path)
+
+
 class Files:
     """Hledá soubor podle konce cesty: stejná složka s hudbou v počítači i v cloudu má jiný začátek, ale stejný konec."""
     def __init__(self):
@@ -185,7 +190,7 @@ class Index:
         self.by, self.files = {}, Files()
         for r in rows:
             k = rkey(Ref(r.artist or "", r.title or "", "", 0, ""))
-            self.files.add(tail(r.path), int(r.duration or 0), k, r)
+            self.files.add(file_of(r.path), int(r.duration or 0), k, r)
             if r.title:
                 self.by.setdefault(k, r)
         self.acc = {}
@@ -288,7 +293,7 @@ def exchange(acc, there):
     with _lock:
         a = _fetch(acc, there, ("mixy", "playlisty"))
         rows = home.load()
-        home.daily(rows)
+        home.daily(home.source(rows))
         publish_mixes(rows)
         _upload(acc, "mixy")
         b = lists(rows)

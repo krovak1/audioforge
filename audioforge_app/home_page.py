@@ -10,7 +10,7 @@ from PyQt6.QtGui import QColor, QFont, QFontMetrics, QLinearGradient, QPainter, 
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QListView, QListWidget, QListWidgetItem,
                              QScrollArea, QSizePolicy, QStackedWidget, QStyledItemDelegate, QVBoxLayout, QWidget)
 
-from . import history, home, playlistio, store, tags, theme, workers
+from . import history, home, library, playlistio, store, tags, theme, webdav, workers
 from .i18n import tr as _
 from .pages import Page, plural
 from .theme import T
@@ -41,7 +41,8 @@ class Covers:
                 with open(f, "rb") as h:
                     b = h.read()
                 return safe_image(b, THUMB) if b else None
-            b = tags.cover(path)
+            cloud = library.is_cloud(path)
+            b = webdav.cover(path) if cloud else tags.cover(path)
             im = safe_image(b, THUMB * 2) if b else None
             if im is not None:
                 s = min(im.width(), im.height())
@@ -49,7 +50,7 @@ class Covers:
                 if s > THUMB:
                     im = im.scaled(THUMB, THUMB, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 im.save(f, "JPG", 88)
-            elif os.path.exists(path):      # bez obalu; odpojený disk se příště zkusí znovu
+            elif cloud or os.path.exists(path):      # bez obalu; odpojený disk se příště zkusí znovu
                 with open(f, "wb"):
                     pass
             return im

@@ -13,6 +13,7 @@ Přehrávač hudby a internetových rádií pro Linux a Windows 10/11. Modernizo
 - **Přehrávání:** MP3, FLAC, OGG, Opus, M4A, WAV, WMA, APE a další; navázání bez mezery, prolínání, ReplayGain.
 - **Playlisty:** kolik chcete, M3U/M3U8/PLS, přetahování, řazení, hledání, duplicity.
 - **Knihovna podle ID3:** interpreti, alba, žánry, hledání bez háčků; editor značek včetně obalu a hromadných úprav.
+- **Cloud v knihovně:** složky z pCloudu, OneDrivu a WebDAVu vedle místní hudby, bez duplicit a s volbou, co má přednost.
 - **Rádia celého světa:** filtry podle země, žánru, jazyka, formátu a kvality, řazení, oblíbené, vlastní stanice.
 - **Domů:** náhodné album a playlist, Proud (hudba podle vás, která nekončí), Daily Mix, měsíční a roční Best of a řady s obaly z vaší knihovny.
 - **Společné s mobilem:** přes stejný cloud (pCloud/WebDAV, OneDrive) jsou v počítači i v [AudioForge pro Android](https://github.com/krovak1/audioforge-android) stejné Daily Mixy a playlisty a hudba pokračuje tam, kde jste na druhém zařízení skončili.

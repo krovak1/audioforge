@@ -1,5 +1,5 @@
 Name:           audioforge
-Version:        1.3.1
+Version:        1.4.0
 Release:        1%{?dist}
 Summary:        AudioForge – přehrávač hudby a internetových rádií
 License:        GPL-3.0-or-later
@@ -35,6 +35,9 @@ gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
 update-desktop-database -q 2>/dev/null || :
 
 %changelog
+* Thu Dec 24 2026 Marek Chromý <marekchromy@seznam.cz> - 1.4.0-1
+- Složky z cloudu v knihovně, přepínač Vše / Počítač / Cloud, přednost zdroje pro Domů
+
 * Thu Dec 24 2026 Marek Chromý <marekchromy@seznam.cz> - 1.3.1-1
 - Tlačítko Pokračovat z mobilu, spolehlivější pokračování mezi zařízeními
 

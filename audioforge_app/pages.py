@@ -243,11 +243,19 @@ class LibraryPage(Page):
             self.order.addItem(_(n), k)
         self.genre.activated.connect(lambda _i: self.reload())
         self.order.activated.connect(lambda _i: self.load_tracks())
+        # stejná hudba bývá v počítači i v cloudu: „Vše“ ukáže každou skladbu jednou
+        self.src = QComboBox()
+        for k, n in (("all", "Vše"), ("local", "Počítač"), ("cloud", "Cloud")):
+            self.src.addItem(_(n), k)
+        self.src.setCurrentIndex(max(0, self.src.findData(store.get("lib_src"))))
+        self.src.setToolTip(_("Skladba, která je v počítači i v cloudu, se ve „Vše“ ukáže jen jednou."))
+        self.src.activated.connect(lambda _i: (store.put("lib_src", self.src.currentData()), self.reload()))
+        self.cloud_busy, self.cloud_again, self.cloud_stop = False, False, False
         self.scanb = button(_("Aktualizovat"), "update", self.scan)
         self.idb = button(_("Rozpoznat"), "search", self.identify, tip=_("Doplní značky skladbám, kterým chybí interpret nebo název"))
         self.head.addWidget(self.idb)
-        self.v.addLayout(Flow(button(_("Přidat složku"), "folder", self.add_root, "Primary"), self.scanb,
-                              button(_("Složky"), "list", self.roots), None, self.genre, self.order, stretch=False))
+        self.v.addLayout(Flow(button(_("Přidat složku"), "folder", self.add_menu, "Primary"), self.scanb,
+                              button(_("Složky"), "list", self.roots), None, self.src, self.genre, self.order, stretch=False))
         self.v.addWidget(self.q)
         self.artists, self.albums = QListWidget(), QListWidget()
         self.artists.currentRowChanged.connect(lambda _i: self.load_albums())
@@ -295,27 +303,29 @@ class LibraryPage(Page):
 
     def reload(self):
         q = self.q.text()
-        n, a, al, d = library.stats()
+        src = self.source()
+        self.src.setVisible(bool(store.get("cloud_library")))
+        n, a, al, d = library.stats(src)
         self.sub.setText(_("{n} skladeb, {a} interpretů, {b} alb, {t}").format(n=n, a=a, b=al, t=fmt(d)) if n else "")
         g = self.genre.currentData()
         self.genre.clear()
         self.genre.addItem(_("Všechny žánry"), None)
-        for x, _c in library.groups("genre"):
+        for x, _c in library.groups("genre", src=src):
             if x:
                 self.genre.addItem(x, x)
         self.genre.setCurrentIndex(max(0, self.genre.findData(g) if g else 0))
-        self._fill(self.artists, library.groups("artist", q, genre=self.genre.currentData()), _("Všichni interpreti"))
+        self._fill(self.artists, library.groups("artist", q, genre=self.genre.currentData(), src=src), _("Všichni interpreti"))
         self.load_albums()
 
     def load_albums(self):
-        self._fill(self.albums, library.groups("album", self.q.text(), self._sel(self.artists), self.genre.currentData()),
+        self._fill(self.albums, library.groups("album", self.q.text(), self._sel(self.artists), self.genre.currentData(), self.source()),
                    _("Všechna alba"))
         self.load_tracks()
 
     def load_tracks(self):
         self.gen += 1
         gen = self.gen
-        a = (self.q.text(), self._sel(self.artists), self._sel(self.albums), self.genre.currentData(), self.order.currentData())
+        a = (self.q.text(), self._sel(self.artists), self._sel(self.albums), self.genre.currentData(), self.order.currentData(), self.source())
 
         def done(r):
             if gen == self.gen:
@@ -330,6 +340,18 @@ class LibraryPage(Page):
         elif rows:
             self.pl.replace(rows, start=t)
 
+    def source(self):
+        """Co ukázat: vše, počítač, nebo cloud. Bez složek z cloudu není co přepínat."""
+        return self.src.currentData() if store.get("cloud_library") else "all"
+
+    def add_menu(self):
+        b = self.sender()
+        styled_menu(self, [("folder", _("Z počítače…"), self.add_root), ("cloud", _("Z cloudu…"), self.add_cloud)]).exec(b.mapToGlobal(b.rect().bottomLeft()))
+
+    def add_cloud(self):
+        self.app.go("cloud")
+        self.app.toast(_("Otevřete složku s hudbou a klepněte na Přidat do knihovny."))
+
     def add_root(self):
         d = QFileDialog.getExistingDirectory(self, _("Složka s hudbou"), os.path.expanduser("~"))
         if d and d not in store.get("library"):
@@ -339,17 +361,77 @@ class LibraryPage(Page):
 
     def roots(self):
         r = store.get("library")
-        if not r:
-            return self.add_root()
+        c = [(x, webdav.account(x["acc"])) for x in store.get("cloud_library")]
+        if not r and not c:
+            return self.add_menu()
         b = self.sender()
         styled_menu(self, [("folder", p, [("trash", _("Odebrat z knihovny"), lambda p=p: self.del_root(p))]) for p in r]
-                    + [None, ("plus", _("Přidat složku s hudbou"), self.add_root)]).exec(b.mapToGlobal(b.rect().bottomLeft()))
+                    + [("cloud", f"{a['name'] if a else 'Cloud'}: {x['path']}", [("trash", _("Odebrat z knihovny"), lambda x=x: self.del_cloud(x["acc"], x["path"]))]) for x, a in c]
+                    + [None, ("plus", _("Přidat složku s hudbou"), self.add_root), ("cloud", _("Přidat složku z cloudu"), self.add_cloud)]).exec(b.mapToGlobal(b.rect().bottomLeft()))
 
     def del_root(self, p):
         store.put("library", [x for x in store.get("library") if x != p])
         library.remove_root(p)
         self.reload()
         self.app.pages["home"].dirty()
+
+    def del_cloud(self, cid, path):
+        library.remove_cloud(cid, path)
+        self.changed_cloud()
+
+    def changed_cloud(self):
+        self.reload()
+        self.app.pages["home"].dirty()
+
+    def put_cloud(self, cid, path):
+        """Přidá složku z cloudu do knihovny a začne ji procházet."""
+        if library.add_cloud(cid, path):
+            self.app.toast(_("Složka {p} je v knihovně. Hudba se v ní teď hledá na pozadí.").format(p=path))
+            self.scan_cloud()
+        else:
+            self.app.toast(_("Tahle složka už v knihovně je."))
+
+    def scan_cloud(self, quiet=False):
+        if self.cloud_busy:
+            self.cloud_again = self.cloud_again or not quiet
+            return
+        if not store.get("cloud_library") or quiet and time.time() - store.get("cloud_scan") < 6 * 3600:
+            return
+        self.cloud_busy, self.cloud_again, now, told = True, False, [None], [None, 0.0]
+
+        def show():
+            x = now[0]
+            if x is None or self.busy:
+                return
+            k, n, m = x
+            if k == "list":
+                self.sub.setText(_("Procházím cloud, nalezeno {n}…").format(n=n))
+            elif k == "tags":
+                self.sub.setText(_("Čtu značky z cloudu: {n} z {m}…").format(n=n, m=m))
+            # nalezené skladby ukázat hned, značky doplňovat průběžně
+            if k != "list" and (told[0] == "list" or told[0] is None or time.monotonic() - told[1] > 45):
+                told[1] = time.monotonic()
+                if self.loaded:
+                    self.reload()
+                self.app.pages["home"].dirty()
+            told[0] = k
+        t = QTimer(self)
+        t.timeout.connect(show)
+        t.start(500)
+
+        def fin(r):
+            t.stop()
+            self.cloud_busy = False
+            if self.loaded:
+                self.reload()
+            self.app.pages["home"].dirty()
+            if isinstance(r, Exception) or r[2]:
+                self.app.toast(_("Cloud se nepovedlo projít celý: {e}").format(e=r if isinstance(r, Exception) else r[2]))
+            elif not quiet or r[1]:
+                self.app.toast(_("Cloud je v knihovně aktuální, nových nebo změněných: {n}").format(n=r[1]))
+            if self.cloud_again:
+                self.scan_cloud()
+        workers.run(lambda: library.scan_cloud(lambda *x: now.__setitem__(0, x), lambda: self.cloud_stop), fin, fin, pool="cloud-scan")
 
     def identify(self):
         ts = library.bare()
@@ -386,8 +468,14 @@ class LibraryPage(Page):
             workers.run(job, done, pool="identify-auto")
 
     def scan(self, quiet=False):
-        if self.busy or not store.get("library"):
-            return None if self.busy or quiet else self.add_root()
+        if self.busy:
+            return None
+        if not store.get("library"):
+            if store.get("cloud_library"):
+                self.scan_cloud(quiet)
+            elif not quiet:
+                self.add_menu()
+            return None
         self.busy, self.stop = True, False
         self.scanb.setEnabled(False)
         prog = [0]
@@ -408,6 +496,7 @@ class LibraryPage(Page):
                 self.app.toast(_("Knihovna je aktuální, nových nebo změněných: {n}").format(n=r[1]))
             elif isinstance(r, Exception):
                 self.app.toast(str(r))
+            self.scan_cloud(quiet)          # až po počítači: značky stejných souborů se převezmou odtud
         workers.run(lambda: library.scan(list(store.get("library")), lambda n: prog.__setitem__(0, n), lambda: self.stop),
                     fin, fin)
         return None
@@ -427,10 +516,12 @@ class CloudPage(Page):
             ("cloud", "Nextcloud / ownCloud", lambda: self.add(2)), ("cloud", _("Jiný WebDAV"), lambda: self.add(3))])
             .exec(self.addb.mapToGlobal(self.addb.rect().bottomLeft())))
         self.cancel = None
+        self.libb = button(_("Přidat do knihovny"), "library", lambda: self.to_library(self.path), tip=_("Hudba z téhle složky bude v Knihovně, na Domů i ve výběrech"))
         self.v.addLayout(Flow(self.addb, self.cb,
                               tool("trash", _("Odpojit účet"), self.remove), tool("up", _("O složku výš"), self.up),
-                              self.where, None, button(_("Přehrát složku"), "play", lambda: self.whole(True)),
-                              button(_("Přidat složku"), "plus", lambda: self.whole(False)), stretch=False))
+                              self.where, None, stretch=False))
+        self.v.addLayout(Flow(self.libb, button(_("Přehrát složku"), "play", lambda: self.whole(True)),
+                              button(_("Do playlistu"), "plus", lambda: self.whole(False)), None, stretch=False))
         self.ls = RowList(lambda d: d.get("obj") is not None and self.pl.current is not None
                           and d["obj"].path == self.pl.current.path)
         self.ls.activated_.connect(self.open)
@@ -448,6 +539,8 @@ class CloudPage(Page):
         self.ls.empty = "" if self.cb.count() else _("Připojte OneDrive, pCloud nebo jiné úložiště a hudbu z něj přehrávejte bez stahování.") + "\n" + _("Do složky AudioForge se tam ukládá jen historie poslechu, jde to vypnout v Nastavení.")
         self.ls.m.set([])
         self.done_first = False
+        self.acc = webdav.account(self.cb.currentData())
+        self.mark()
 
     def shown(self):
         if self.cb.count() and not self.done_first:
@@ -490,6 +583,7 @@ class CloudPage(Page):
     def remove(self):
         if self.cb.currentData() and ask(self, _("Odpojit účet {n}?").format(n=self.cb.currentText())):
             webdav.remove_account(self.cb.currentData())
+            self.app.pages["lib"].changed_cloud()
             self.fill()
             self.shown()
             self.pl.sync_history(True)
@@ -506,6 +600,7 @@ class CloudPage(Page):
         self.gen += 1
         gen, acc = self.gen, self.acc
         self.where.setText(path)
+        self.mark()
         self.ls.m.set([])
         self.ls.empty = _("Načítám…")
 
@@ -516,7 +611,7 @@ class CloudPage(Page):
             from .tags import is_audio
             for n, p, isdir, size in r:
                 if isdir:
-                    rows.append({"title": n, "sub": _("Složka"), "tile": "folder", "dir": p})
+                    rows.append({"title": n, "sub": _("Složka v knihovně") if library.in_cloud_library(acc["id"], p) else _("Složka"), "tile": "folder", "dir": p})
                 elif is_audio(n):
                     t = webdav.make_track(acc, p)
                     rows.append({"title": n, "sub": f"{size / 1e6:.1f} MB", "tile": "music", "obj": t})
@@ -544,7 +639,31 @@ class CloudPage(Page):
             for r in rows:
                 if r.get("dir"):
                     self.folder(r["dir"], play and not files)
-        styled_menu(self, [("play", _("Přehrát"), lambda: use(True)), ("plus", _("Přidat do playlistu"), lambda: use(False))]).exec(pos)
+        m = [("play", _("Přehrát"), lambda: use(True)), ("plus", _("Přidat do playlistu"), lambda: use(False))]
+        d = next((r["dir"] for r in rows if r.get("dir")), None)
+        if d and self.acc:
+            r = library.in_cloud_library(self.acc["id"], d)
+            if not r or r["path"] == d:
+                m.append(("trash", _("Odebrat z knihovny"), lambda: self.to_library(d)) if r else ("library", _("Přidat do knihovny"), lambda: self.to_library(d)))
+        styled_menu(self, m).exec(pos)
+
+    def mark(self):
+        """Tlačítko podle toho, jestli otevřená složka v knihovně už je."""
+        r = library.in_cloud_library(self.acc["id"], self.path) if self.acc else None
+        self.libb.setText(_("Odebrat z knihovny") if r and r["path"] == "/" + self.path.strip("/") else _("Je v knihovně") if r else _("Přidat do knihovny"))
+        self.libb.setEnabled(bool(self.acc) and (not r or r["path"] == "/" + self.path.strip("/")))
+
+    def to_library(self, p):
+        if not self.acc:
+            return
+        lib, cid, p = self.app.pages["lib"], self.acc["id"], "/" + p.strip("/")
+        r = library.in_cloud_library(cid, p)
+        if r and r["path"] == p:
+            lib.del_cloud(cid, p)
+            self.app.toast(_("Složka {p} už v knihovně není. V cloudu zůstala.").format(p=p))
+        else:
+            lib.put_cloud(cid, p)
+        self.go(self.path)
 
     def whole(self, play):
         if self.acc:

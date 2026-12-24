@@ -1,11 +1,12 @@
 """Nastavení a informace o aplikaci."""
+import os
 import webbrowser
 
 from PyQt6.QtMultimedia import QMediaDevices
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QScrollArea, QVBoxLayout,
                              QWidget)
 
-from . import history, store, theme, webdav, workers
+from . import history, home, store, theme, webdav, workers
 from .dialogs import KeyDialog
 from .config import CHANNEL, REPO, VERSION
 from .i18n import tr as _
@@ -82,6 +83,16 @@ class SettingsPage(Page):
         check(b, _("Hledat texty na internetu (LRCLIB)"), "lyrics_net")
         b.addWidget(label(_("Nejdřív se použije soubor .lrc vedle skladby a text ve značkách. Do databáze se posílá jen interpret, "
                             "název, album a délka."), "Muted", True))
+        b = box(_("Domů"))
+        self.home_from = QComboBox()
+        for k, n in home.FROM:
+            self.home_from.addItem(_(n), k)
+        self.home_from.setCurrentIndex(max(0, self.home_from.findData(store.get("home_from"))))
+        self.home_from.activated.connect(lambda _i: self.pick_from(self.home_from.currentData()))
+        f = QFormLayout()
+        f.addRow(_("Domů vybírá hudbu"), self.home_from)
+        b.addLayout(f)
+        b.addWidget(label(_("Složky z cloudu přidáte do knihovny na kartě Cloud. Skladba, která je v počítači i v cloudu, se ukáže jen jednou, a to z místa, které má přednost."), "Muted", True))
         b = box(_("Měsíční a roční přehled"))
         b.addWidget(label(_("Best of na kartě Domů se skládá z toho, co opravdu dohrajete. Aby byl na počítači i mobilu stejný, ukládá se historie do složky AudioForge "
                             "ve vašem připojeném cloudu: jen interpret, název, album, počet přehrání a doba poslechu. "
@@ -158,6 +169,16 @@ class SettingsPage(Page):
         store.put("hist_acc", cid)
         self.fill_history()
         self.sync_history()
+
+    def pick_from(self, k):
+        store.put("home_from", k)
+        try:
+            os.remove(os.path.join(store.data_dir(), "daily.json"))     # mixy se složí z nového výběru
+        except OSError:
+            pass
+        self.app.pages["home"].dirty()
+        if self.app.pages["lib"].loaded:
+            self.app.pages["lib"].reload()
 
     def history_failed(self, e):
         self.fill_history()

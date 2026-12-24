@@ -444,7 +444,7 @@ class Player(QObject):
 
     def _advanced(self, t):
         if self.current is not None:
-            if self.current.kind == "file":
+            if self.current.kind in ("file", "dav"):
                 p = self.current.path
                 workers.run(lambda: library.played(p), pool="serial")
             if self.flow:
@@ -457,7 +457,7 @@ class Player(QObject):
         if t.live:
             self.toast.emit(_("Spojení se stanicí se přerušilo."))
             return
-        if t.kind == "file":
+        if t.kind in ("file", "dav"):
             workers.run(lambda: library.played(t.path), pool="serial")
         if self.flow:
             home.skipped(t, -.5)
@@ -617,7 +617,7 @@ class Player(QObject):
             if t.kind == "file":
                 return tags.cover(t.path)
             if t.kind == "dav":
-                return webdav.read_tags(t.path)[1]
+                return webdav.cover(t.path)
             return fetch(t.cover) if t.cover else None
 
         def ok(b):
