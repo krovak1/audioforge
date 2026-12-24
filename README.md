@@ -7,7 +7,7 @@ Music and internet radio player for Linux and Windows 10/11 – a modern take on
 **Version 1.0** – please report bugs in [Issues](https://github.com/krovak1/audioforge/issues).
 
 - Plays MP3, FLAC, OGG, Opus, M4A, WAV, WMA, APE and more; gapless, crossfade, ReplayGain
-- Home page with an endless mix based on your taste, Daily Mixes, monthly and yearly Best of, a random album and a random playlist from your local library
+- Home page with an endless mix based on your taste, Daily Mixes, monthly and yearly Best of and random albums from your library
 - Cloud folders (pCloud, OneDrive, WebDAV) in the library next to local music, without duplicates
 - Daily Mixes, playlists, liked songs and the playback position shared with [AudioForge for Android](https://github.com/krovak1/audioforge-android) through your own cloud
 - Synced lyrics from `.lrc` files, tags or LRCLIB; click a line to seek

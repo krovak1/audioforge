@@ -432,29 +432,6 @@ def saved(rows, folder):
     return out
 
 
-def random_playlist(rows, lists, rng, anything, avoid=None, names_=STYLE_NAMES):
-    """Uložený playlist, nebo namátkou složený z jednoho stylu a období; ze všeho, jen když to jinak nejde. avoid: co je vidět teď."""
-    pool = told(rows)
-    lists = [x for x in lists if x["key"] != avoid]
-    th = [(theme_name(k, d, names_), rs) for _g, k, d, rs in themes(pool)]
-    g = [t for t in th or ([(anything, pool)] if pool else []) if "random:" + t[0] != avoid]
-    kinds = [lists] * min(2, len(lists)) + [g] * min(3, len(g))
-    if not kinds:
-        return None
-    k = rng.choice(kinds)
-    if k is lists:
-        return rng.choice(lists)
-    name, rs = rng.choice(k)
-    m = pick(rs, MIX_LEN, rng, loose=variety(rs) < MIN_MIX)
-    return item("mix", "random:" + name, name, ", ".join(names(m)), m, mosaic(m))
-
-
-def random_album(als, rng, avoid=None):
-    als = [a for a in als if a["key"] != avoid]
-    big = [a for a in als if len(a["rows"]) >= 4] or als
-    return rng.choice(big) if big else None
-
-
 # id řady, název, výchozí zapnuto
 SECTIONS = [("daily", "Daily Mix", True), ("best", "Best of", True), ("recent", "Naposledy hrané", True), ("added", "Nově přidaná alba", True),
             ("random", "Náhodný výběr alb", True), ("saved", "Moje playlisty", True), ("top_genres", "Nejčastější žánry (4 řady)", False),
@@ -529,4 +506,4 @@ def build(seed, folder, text):
             continue
         if its:
             out.append((k, name, its))
-    return {"rows": pool, "albums": best, "lists": lists, "shelves": out}
+    return {"rows": pool, "lists": lists, "shelves": out}

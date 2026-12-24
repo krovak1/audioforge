@@ -716,7 +716,7 @@ def test_home():
     assert [home.theme_name(k, d) for _g, k, d, _r in home.themes([x._replace(year="1968") for x in rock])] == ["Oldies"]
     assert home.styles([rock[0], rock[1]._replace(genre="")])["/r/1"] == "rock"
     assert len(home._make_daily([x._replace(genre="", year="") for x in rock], "d", 1e9)) >= 3
-    assert home._make_daily([x._replace(bare=1) for x in rock], "d", 1e9) == [] and home.random_playlist([x._replace(artist="") for x in rock], [], random, "vše") is None
+    assert home._make_daily([x._replace(bare=1) for x in rock], "d", 1e9) == []
     # žánr, ve kterém je jediné album, není na mix; ani když má album spoustu hostů
     one = [rows[0]._replace(path=f"/at/{n}.mp3", title=f"T{n}", artist="A*Teens" if n % 2 else f"A*Teens feat. Host {n}", album="Teen Spirit",
                             genre="Europop", plays=20) for n in range(60)]
@@ -727,8 +727,6 @@ def test_home():
             by = {r.path: r for r in rows + one}
             rs = [by[x] for x in m["paths"]]
             assert len(rs) >= 25 and max(Counter(map(home.lead, rs)).values()) <= 3 and max(Counter(r.album for r in rs).values()) <= 4
-        x = home.random_playlist(rows + one, [], random.Random(day), "vše")
-        assert max(Counter(map(home.lead, x["rows"])).values()) <= 3
     assert home._make_daily(one, "d", 1e9) and len(home.lead(one[0])) == 7                 # malá knihovna: aspoň něco
     big = home.pick(home.songs(rows), 50, random.Random(1))
     assert max(Counter(r.artist for r in big).values()) <= 3
@@ -747,28 +745,17 @@ def test_home():
     W.pages["list"].load_saved()
     wait(lambda: [s.sid for s in pg.shelves] == ["daily", "recent", "added", "random", "saved"])
     assert pg.shelves[1].tiles.m.items[0]["title"] == "Album 7" and pg.shelves[2].tiles.m.items[0]["title"] == "Album 111"
-    assert pg.album.isVisible() and pg.playlist.isVisible()
-    for h in (pg.album, pg.playlist):
-        k = h.it["key"]
-        for _i in range(25):
-            h.b[1].click()
-        for _i in range(60):
-            old = h.it["key"]
-            h.b[1].click()
-            assert h.it["key"] != old, k
     got = []
     W.pl.replace, keep = (lambda ts, play=True, start=None: got.append((ts, start))), W.pl.replace
     try:
-        pg.album.b[0].click()
-        assert [t.path for t in got[-1][0]] == [r.path for r in pg.album.it["rows"]]
         v = pg.shelves[0].tiles
         pg.sc.ensureWidgetVisible(v)
         QTest.qWait(60)
         r = v.visualRect(v.m.index(1))
         QTest.mouseClick(v.viewport(), Qt.MouseButton.LeftButton, pos=v.d.play_at(r).toPoint())
-        assert len(got) == 2 and len(got[-1][0]) == len(v.m.items[1]["rows"]) and pg.stack.currentIndex() == 0
+        assert len(got) == 1 and len(got[-1][0]) == len(v.m.items[1]["rows"]) and pg.stack.currentIndex() == 0
         QTest.mouseClick(v.viewport(), Qt.MouseButton.LeftButton, pos=r.topLeft() + QPoint(40, 40))
-        assert pg.stack.currentIndex() == 1 and len(pg.table.m.rows) == len(v.m.items[1]["rows"]) and len(got) == 2
+        assert pg.stack.currentIndex() == 1 and len(pg.table.m.rows) == len(v.m.items[1]["rows"]) and len(got) == 1
         assert not W.grab().isNull()
         W.nav["home"].click()
         assert pg.stack.currentIndex() == 0
@@ -803,7 +790,7 @@ def test_home():
     pg.day, a0 = datetime.date(2000, 1, 1), pg.seed
     pg.midnight()
     assert pg.seed != a0 and pg.day == datetime.date.today()
-    wait(lambda: pg.album.it is not None)
+    wait(lambda: not pg.stale and pg.shelves)
     # úprava řad
     d = home_page.LayoutDialog(W, [("folk", "Folk")])
     assert d.ls.item(0).data(Qt.ItemDataRole.UserRole) == "daily"
@@ -820,7 +807,7 @@ def test_home():
     os.remove(os.path.join(tracktable.playlist_dir(), "Můj výběr.m3u8"))
     W.pages["list"].load_saved()
     wait(lambda: not pg.shelves)
-    assert pg.welcome.isVisible() and not pg.album.isVisible()
+    assert pg.welcome.isVisible()
     W.go("list")
 
 

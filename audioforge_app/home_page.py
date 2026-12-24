@@ -1,4 +1,4 @@
-"""Karta Domů: náhodné album, náhodný playlist, Proud, Daily Mix a řady s obaly (podle Kinosálu)."""
+"""Karta Domů: Proud, Daily Mix a řady s obaly (podle Kinosálu)."""
 import hashlib
 import math
 import os
@@ -447,44 +447,6 @@ class Elided(QWidget):
         p.end()
 
 
-class Hero(QWidget):
-    """Velká karta nahoře: náhodné album nebo playlist s tlačítkem na jiný."""
-    def __init__(self, page, title, again):
-        super().__init__()
-        self.it = None
-        h = QHBoxLayout()
-        h.setContentsMargins(14, 14, 16, 14)
-        h.setSpacing(15)
-        self.cover = HeroCover(124)
-        self.cover.clicked.connect(lambda: page.open(self.it))
-        h.addWidget(self.cover)
-        v = QVBoxLayout()
-        v.setSpacing(1)
-        v.addWidget(Elided(12, "accent", True))
-        v.itemAt(0).widget().set(title)
-        self.title, self.sub, self.info = Elided(18, "text", True), Elided(13, "muted"), Elided(12, "muted")
-        for w in (self.title, self.sub, self.info):
-            v.addWidget(w)
-        v.addStretch()
-        self.b = [button(_("Přehrát"), "play", lambda: self.it and page.play(self.it), "Primary"),
-                  button(_("Jiné"), "shuffle", again)]
-        v.addLayout(Flow(*self.b))
-        h.addLayout(v, 1)
-        o = QHBoxLayout(self)
-        o.setContentsMargins(0, 0, 0, 0)
-        o.addWidget(card(h))
-
-    def set(self, it):
-        self.it = it
-        self.setVisible(it is not None)
-        if it:
-            self.cover.set(it)
-            self.title.set(it["title"])
-            self.sub.set(it["sub"])
-            ts = it.get("tracks") or it["rows"]
-            self.info.set(f"{len(ts)} {plural(len(ts))} · {fmt(sum(t.duration or 0 for t in ts))}")
-
-
 class HomePage(Page):
     def __init__(self, app):
         super().__init__(app, _("Domů"))
@@ -520,14 +482,6 @@ class HomePage(Page):
         self.welcome = card(w)
         self.welcome.hide()
         self.box.addWidget(self.welcome)
-        self.heroes = QHBoxLayout()
-        self.heroes.setSpacing(14)
-        self.album = Hero(self, _("Náhodné album"), self.new_album)
-        self.playlist = Hero(self, _("Náhodný playlist"), self.new_playlist)
-        for x in (self.album, self.playlist):
-            x.hide()
-            self.heroes.addWidget(x, 1)
-        self.box.addLayout(self.heroes)
         self.rows = QVBoxLayout()
         self.rows.setSpacing(16)
         self.box.addLayout(self.rows)
@@ -609,7 +563,7 @@ class HomePage(Page):
         import datetime
         if self.day in (None, datetime.date.today()):
             return False
-        self.seed, self.album.it, self.playlist.it = random.random(), None, None
+        self.seed = random.random()
         if self.isVisible():
             self.load()
         else:
@@ -648,12 +602,6 @@ class HomePage(Page):
         if self.stack.currentIndex() == 0:
             for w in self.top()[1:]:
                 w.setVisible(not empty)
-        # náhodné karty se při každém obnovení nemění, jen když jejich hudba zmizela
-        paths = {r.path for r in d["rows"]}
-        for h, new in ((self.album, self.new_album), (self.playlist, self.new_playlist)):
-            if h.it is None or not any(r.path in paths for r in h.it["rows"]):
-                h.set(None)
-                new()
         pos = self.sc.verticalScrollBar().value()
         side = {s.sid: s.tiles.horizontalScrollBar().value() for s in self.shelves}
         opened = {s.sid for s in self.shelves if s.whole}
@@ -693,19 +641,6 @@ class HomePage(Page):
     @staticmethod
     def style_names():
         return {k: _(n) for k, n in home.STYLE_NAMES.items()}
-
-    @staticmethod
-    def _key(hero):
-        return hero.it["key"] if hero.it else None
-
-    def new_album(self):
-        if self.data:       # když není z čeho vybrat jiné, zůstane, co je
-            self.album.set(home.random_album(self.data["albums"], random, self._key(self.album)) or self.album.it)
-
-    def new_playlist(self):
-        if self.data:
-            self.playlist.set(home.random_playlist(self.data["rows"], self.data["lists"], random, _("Od všeho něco"),
-                                                   self._key(self.playlist), self.style_names()) or self.playlist.it)
 
     # --- co jde s výběrem dělat ---
     def tracks(self, it):
