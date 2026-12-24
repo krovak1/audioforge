@@ -7,6 +7,7 @@ import base64
 import email.utils
 import http.server
 import io
+import os
 import posixpath
 import secrets
 import threading
@@ -301,7 +302,43 @@ def local_url(path):
     return f"http://127.0.0.1:{_srv.server_port}/{_token}/{cid}/{urllib.parse.quote(p.lstrip('/'))}"
 
 
-# --- historie poslechu: jediné, co program do cloudu zapisuje, v nastavení to jde vypnout ---
+# --- ukládání hudby do cloudu ---
+def writable(acc):
+    """OneDrive má program povolený jen ke čtení hudby."""
+    return acc.get("type") != "onedrive"
+
+
+def upload(acc, folder, name, file):
+    """Nahraje soubor do složky (založí ji) a ověří velikost. Existující soubor nepřepíše. Vrací (cesta, nahráno?, Stat)."""
+    from .library import Stat
+
+    def there():
+        return next((x for x in listing(acc, folder) if x[0].lower() == name.lower()), None)
+
+    def go(_od):
+        at = ""
+        for part in [x for x in folder.split("/") if x]:
+            at += "/" + part
+            try:
+                _req(acc, at + "/", "MKCOL").close()
+            except urllib.error.HTTPError as e:
+                if e.code == 401:
+                    raise
+                e.close()       # složka už existuje, nebo ji server nedovolí založit a chybu ohlásí nahrávání
+        x = there()
+        if x:
+            return x[1], False, Stat(x[4], x[3])
+        size = os.path.getsize(file)
+        with open(file, "rb") as f:
+            _req(acc, f"{folder.rstrip('/')}/{name}", "PUT", {"Content-Type": "application/octet-stream", "Content-Length": str(size)}, f, timeout=300).close()
+        x = there()
+        if not x or x[3] != size:
+            raise DavError("Soubor se nenahrál celý")
+        return x[1], True, Stat(x[4], x[3])
+    return _history(acc, go)
+
+
+# --- historie poslechu ---
 def _history(acc, fn):
     from . import onedrive
     try:

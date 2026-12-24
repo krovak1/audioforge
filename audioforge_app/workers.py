@@ -42,7 +42,7 @@ class _Relay(QObject):
 
 _alive = set()
 _pools = {}
-SINGLE = {"serial", "identify", "identify-auto", "home", "history", "share"}       # tady jde všechno po jednom
+SINGLE = {"serial", "identify", "identify-auto", "home", "history", "share", "sc-save"}       # tady jde všechno po jednom
 
 
 def run(fn, done=None, fail=None, pool="main"):

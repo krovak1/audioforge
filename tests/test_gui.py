@@ -152,6 +152,42 @@ def test_soundcloud():
     W.pl.stop()
 
 
+def test_soundcloud_save_ui():
+    """Výběr místa a hlášení; dialog se složkami v cloudu."""
+    from audioforge_app import cloud_pick, sc_save, webdav
+    sc, said = W.pages["sc"], []
+    e = {"title": "Kapela - Píseň", "url": "https://soundcloud.com/x/z", "duration": 12.0, "license": "cc-by"}
+    t = soundcloud.track(e)
+    keep = sc_save.put, webdav.listdir, W.toast
+    W.toast = said.append
+    store.put("sc_dir", {"acc": "", "path": TMP})
+
+    def put(page):
+        if page.endswith("n"):
+            raise soundcloud.NotAllowed("n")
+        return "Kapela - Píseň", True
+    sc_save.put = put
+    try:
+        W.go("sc")
+        wait(lambda: TMP in sc.dest.text())
+        no = player.Track.from_dict(t.to_dict() | {"path": "https://soundcloud.com/x/n", "title": "Nejde"})
+        sc.save([t, no])
+        wait(lambda: any("Uloženo a v knihovně: Kapela - Píseň" in s and "nepovolil" in s and "Nejde" in s for s in said))
+        files_ = {"/": [("Hudba", "/Hudba", True, 0), ("a.mp3", "/a.mp3", False, 5)], "/Hudba": []}
+        webdav.listdir = lambda acc, p="/", password=None: files_[p]
+        a = {"id": "q1", "name": "pCloud", "user": "u", "url": "http://x/"}
+        store.get("clouds").append(a)
+        d = cloud_pick.CloudPick(W, [a])
+        wait(lambda: d.ls.count() == 1)
+        d.ls.itemDoubleClicked.emit(d.ls.item(0))
+        assert d.path == "/Hudba" and d.acc is a
+        store.get("clouds").remove(a)
+    finally:
+        sc_save.put, webdav.listdir, _t = keep
+        del W.__dict__["toast"]
+        store.put("sc_dir", {})
+
+
 def test_mpris_scrobbler():
     if os.name == "nt":
         return

@@ -430,6 +430,98 @@ def test_cloud_library():
     assert library.stats()[0] == 0 and not store.get("cloud_library")
 
 
+def test_soundcloud_save():
+    """Skutečný yt-dlp nad podvrženými odpověďmi SoundCloudu: povolené se uloží do cloudu i počítače, ostatní se odmítne."""
+    from audioforge_app import home, library, sc_save, soundcloud
+    try:
+        import yt_dlp  # noqa: F401
+    except ImportError:
+        print("yt-dlp tu není, přeskočeno")
+        return
+    soundcloud._module()
+    from yt_dlp.extractor import soundcloud as ex
+    root = os.path.join(TMP, "dav5")
+    os.makedirs(os.path.join(root, "Hudba", "Něco"))
+    tone("sc/a.mp3", 3)
+    with open(os.path.join(TMP, "sc", "a.jpg"), "wb") as f:
+        f.write(b"\xff\xd8\xff" + b"o" * 50)
+
+    class F(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a):
+            super().__init__(*a, directory=os.path.join(TMP, "sc"))
+
+        def log_message(self, *a):
+            pass
+    media = serve(F)
+    asked = []
+
+    def item(n, **o):
+        return {"id": n, "title": f"Písnička {n}", "duration": 3000, "uri": f"https://api.soundcloud.com/tracks/{n}", "permalink_url": f"https://soundcloud.com/kapela/p{n}",
+                "user": {"username": "Kapela"}, "genre": "Rock", "license": "all-rights-reserved", "artwork_url": f"http://127.0.0.1:{media}/a.jpg",
+                "media": {"transcodings": [{"url": f"https://api-v2.soundcloud.com/media/{n}/stream/progressive", "preset": "mp3_1_0",
+                                            "format": {"protocol": "progressive", "mime_type": "audio/mpeg"}, "snipped": n == 4}]}, **o}
+    items = {1: item(1, downloadable=True), 2: item(2), 3: item(3, license="cc-by"), 4: item(4, downloadable=True)}
+
+    def api(self, url, *a, **k):
+        asked.append(url)
+        if "search/tracks" in url:
+            return {"collection": list(items.values())}
+        if "/media/" in url:
+            return {"url": f"http://127.0.0.1:{media}/a.mp3"}
+        return items[int(url.split("resolve?url=")[-1].rstrip("/")[-1])]
+    keep = ex.SoundcloudBaseIE._call_api, ex.SoundcloudBaseIE._extract_thumbnails
+    ex.SoundcloudBaseIE._call_api = api
+    init, ex.SoundcloudBaseIE._initialize_pre_login = ex.SoundcloudBaseIE._initialize_pre_login, lambda self: setattr(self, "_CLIENT_ID", "x")
+    dl, ex.SoundcloudBaseIE._download_json = ex.SoundcloudBaseIE._download_json, lambda self, *a, **k: None      # původní soubor jen pro přihlášené
+    ex.SoundcloudBaseIE._extract_thumbnails = lambda self, i: [{"id": "large", "url": i["artwork_url"]}]
+    port, _seen = make_dav(root)
+    acc = webdav.add_account("pCloud", f"http://127.0.0.1:{port}/dav", "u", "h€slo")
+    p = "https://soundcloud.com/kapela/p"
+    try:
+        ts = soundcloud.search("x", 4)
+        assert [soundcloud.may.get(t.path) for t in ts] == [True, False, True, True], (soundcloud.may, ts)
+        # výchozí místo: složka Hudba v kořeni cloudu
+        assert sc_save.text(*sc_save.place()) == "pCloud: /Hudba/SoundCloud"
+        r = sc_save.put(p + "1")
+        assert r[1] is True and "Písnička 1" in r[0], r
+        f = os.path.join(root, "Hudba", "SoundCloud", "Kapela - Písnička 1.mp3")
+        t = tags.read(f)
+        assert (t.title, t.artist, t.genre) == ("Písnička 1", "Kapela", "Rock") and tags.cover(f)
+        assert store.get("cloud_library") == [{"acc": acc["id"], "path": "/Hudba/SoundCloud"}]
+        got = library.tracks("Písnička")
+        assert [(x.kind, x.title) for x in got] == [("dav", "Písnička 1")] and home.load(), got
+        r = sc_save.put(p + "1")
+        assert r[1] is False, (r, os.listdir(os.path.dirname(f)), store.get("cloud_library"), sc_save.place())         # podruhé se nic nepřepíše
+        assert library.scan_cloud()[:2] == (1, 0)                       # procházení cloudu ho už zná
+        # nepovolená: zvuk se vůbec nestáhne
+        asked.clear()
+        try:
+            sc_save.put(p + "2")
+            raise AssertionError("mělo odmítnout")
+        except soundcloud.NotAllowed:
+            pass
+        assert os.listdir(os.path.dirname(f)) == ["Kapela - Písnička 1.mp3"]
+        try:
+            sc_save.put(p + "4")
+            raise AssertionError("ukázka se nemá ukládat")
+        except ValueError:
+            pass
+        # vlastní složka v cloudu i v počítači
+        store.put("sc_dir", {"acc": acc["id"], "path": "/Hudba/Něco/Nové"})
+        assert sc_save.put(p + "3")[1] and os.listdir(os.path.join(root, "Hudba", "Něco", "Nové")) == ["Kapela - Písnička 3.mp3"]
+        here = os.path.join(TMP, "moje sc")
+        store.put("sc_dir", {"acc": "", "path": here})
+        assert sc_save.put(p + "3")[1] and os.listdir(here) == ["Kapela - Písnička 3.mp3"] and here in store.get("library")
+        assert [x.kind for x in library.tracks("Písnička 3")] == ["file"] and len(library.tracks("Písnička 3", src="cloud")) == 1
+        library.remove_root(here)
+    finally:
+        ex.SoundcloudBaseIE._call_api, ex.SoundcloudBaseIE._extract_thumbnails = keep
+        ex.SoundcloudBaseIE._initialize_pre_login = init
+        ex.SoundcloudBaseIE._download_json = dl
+        store.put("sc_dir", {})
+        webdav.remove_account(acc["id"])
+
+
 def test_onedrive():
     from audioforge_app import onedrive
     import hashlib

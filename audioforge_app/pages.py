@@ -9,7 +9,8 @@ from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit,
                              QListWidget, QListWidgetItem, QMessageBox, QScrollArea, QSplitter, QStackedWidget, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from . import autodj, dsp, lastfm, library, mscrob, playlistio, share, skins, soundcloud, store, theme, webdav, workers
+from . import autodj, dsp, lastfm, library, mscrob, playlistio, sc_save, share, skins, soundcloud, store, theme, webdav, workers
+from .cloud_pick import CloudPick
 from .dialogs import CloudDialog, SkinDialog
 from .djwidgets import MixBar, Platter
 from .i18n import tr as _
@@ -896,9 +897,84 @@ class SoundCloudPage(Page):
         self.v.addWidget(self.ls, 1)
         self.foot = label("", "Muted")
         self.up = button(_("Aktualizovat modul"), "update", self.update_mod)
+        self.dest = label("", "Muted")
+        self.v.addLayout(Flow(self.dest, None, button(_("Uložit vybrané"), "save", lambda: self.save([r["obj"] for r in self.ls.selected()]),
+                                                      tip=_("Uloží vybrané skladby do složky a přidá je do knihovny")),
+                              button(_("Kam ukládat"), "folder", self.choose), stretch=False))
         self.v.addLayout(Flow(self.foot, None, self.up, stretch=False))
 
+    def show_dest(self):
+        workers.run(sc_save.place, lambda r: self.dest.setText(_("Ukládá se do {p}").format(p=sc_save.text(*r))), lambda e: self.dest.setText(str(e)))
+
+    def choose(self):
+        """Kam ukládat: složka v cloudu, nebo v počítači."""
+        b = self.sender()
+        m = [("folder", _("Složka v počítači…"), self.pick_local)]
+        if any(webdav.writable(a) for a in store.get("clouds")):
+            m.insert(0, ("cloud", _("Složka v cloudu…"), self.pick_cloud))
+            m += [None, ("restore", _("Výchozí: SoundCloud ve složce s hudbou"), lambda: self.set_dest({}))]
+        styled_menu(self, m).exec(b.mapToGlobal(b.rect().bottomLeft()))
+
+    def set_dest(self, d):
+        store.put("sc_dir", d)
+        self.show_dest()
+
+    def pick_local(self):
+        p = QFileDialog.getExistingDirectory(self, _("Kam ukládat hudbu ze SoundCloudu"))
+        if p:
+            self.set_dest({"acc": "", "path": p})
+
+    def pick_cloud(self):
+        d = CloudPick(self, [a for a in store.get("clouds") if webdav.writable(a)])
+        if d.exec():
+            self.set_dest({"acc": d.acc["id"], "path": d.path})
+
+    def save(self, ts):
+        """Uloží skladby jednu po druhé; co autor stáhnout nepovolil, přeskočí a řekne to."""
+        ts = [t for t in ts if t.kind == "sc"]
+        if not ts:
+            return self.app.toast(_("Nejdřív v seznamu vyberte skladbu."))
+        if not store.get("sc_dir") and not any(webdav.writable(a) for a in store.get("clouds")):
+            self.pick_local()
+            if not store.get("sc_dir"):
+                return None
+        self.app.toast(_("Ukládám {t}…").format(t=ts[0].label()) if len(ts) == 1 else _("Ukládám skladeb: {n}…").format(n=len(ts)))
+        pages = [(t.path, t.label()) for t in ts]
+
+        def job():
+            new, old, no, err = [], [], [], ""
+            for p, n in pages:
+                try:
+                    r = sc_save.put(p)
+                    (new if r[1] else old).append(r[0])
+                except soundcloud.NotAllowed:
+                    no.append(n)
+                except Exception as e:  # noqa: BLE001 – ostatní skladby se zkusí taky
+                    err = _("Heslo už neplatí, připojte účet znovu.") if str(e) == "auth" else str(e)[-200:]
+            return new, old, no, err
+
+        def done(r):
+            new, old, no, err = r
+            out = []
+            if new:
+                out.append(_("Uloženo a v knihovně: {t}").format(t=new[0] if len(new) == 1 else len(new)))
+            if old:
+                out.append(_("Už tam bylo: {t}").format(t=old[0] if len(old) == 1 else len(old)))
+            if no:
+                out.append(_("Autor stažení nepovolil, jde jen přehrávat: {t}").format(t=no[0] if len(no) == 1 else len(no)))
+            if err:
+                out.append(_("Nepovedlo se: {e}").format(e=err))
+            self.app.toast("\n".join(out))
+            self.show_dest()
+            if new or old:
+                if self.app.pages["lib"].loaded:
+                    self.app.pages["lib"].reload()
+                self.app.pages["home"].dirty()
+        workers.run(job, done, lambda e: self.app.toast(str(e)), pool="sc-save")
+        return None
+
     def shown(self):
+        self.show_dest()
         if not self.foot.text():
             workers.run(soundcloud.version, lambda v: self.foot.setText(
                 _("Modul yt-dlp {v}. Když SoundCloud přestane hrát, pomůže aktualizace.").format(v=v) if v
@@ -916,8 +992,8 @@ class SoundCloudPage(Page):
         def done(ts):
             if gen == self.gen:
                 self.ls.empty = _("Nic se nenašlo.")
-                self.ls.m.set([{"title": t.title, "sub": t.artist + (f" · {t.genre}" if t.genre else ""), "image": t.cover,
-                                "right": fmt(t.duration) if t.duration else "", "obj": t} for t in ts])
+                self.ls.m.set([{"title": t.title, "sub": " · ".join(x for x in (t.artist, t.genre, _("jde uložit") if soundcloud.may.get(t.path) else "") if x),
+                                "image": t.cover, "right": fmt(t.duration) if t.duration else "", "obj": t} for t in ts])
 
         def fail(e):
             if gen == self.gen:
@@ -936,6 +1012,7 @@ class SoundCloudPage(Page):
         ts = [copy(r["obj"]) for r in rows]
         styled_menu(self, [("play", _("Přehrát"), lambda: self.pl.add(ts, True)),
                            ("plus", _("Přidat do fronty"), lambda: self.pl.add(ts)), None,
+                           ("save", _("Uložit do složky a do knihovny"), lambda: self.save(ts)),
                            ("external", _("Otevřít na SoundCloudu"), lambda: webbrowser.open(ts[0].path))]).exec(pos)
 
     def update_mod(self):

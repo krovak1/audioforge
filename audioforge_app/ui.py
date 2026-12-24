@@ -474,6 +474,8 @@ class MainWindow(QMainWindow):
         if songs:
             m.append(("heart", _("Odebrat z oblíbených") if all(share.is_fav(t) for t in songs) else _("Přidat k oblíbeným"), lambda: self.pl.love(songs)))
         m.append(None)
+        if any(t.kind == "sc" for t in ts):
+            m.append(("save", _("Uložit do složky a do knihovny"), lambda: self.pages["sc"].save(ts)))
         if ts[0].kind in ("file", "dav", "sc"):
             m.append(("turn", _("Do DJ pultu"), [(None, f"Deck {n}", lambda i=i: self.to_deck(i, ts[0])) for i, n in enumerate("AB")]))
         if files:

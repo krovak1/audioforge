@@ -169,6 +169,19 @@ def remove_cloud(cid, path):
         db.close()
 
 
+def add_file(t, path, st):
+    """Právě uložený soubor hned do knihovny, bez procházení složek."""
+    db = connect()
+    try:
+        t = Track.from_dict(t.to_dict())
+        t.path, t.kind = path, "dav" if is_cloud(path) else "file"
+        upsert(db, t, st)
+        db.commit()
+        pair(db)
+    finally:
+        db.close()
+
+
 def _name(path):
     """Album a soubor: „1 - Intro.mp3“ má kdekdo, i se složkou už je to ono."""
     return fold("/".join([x for x in path.replace("\\", "/").split("/") if x][-2:]))
