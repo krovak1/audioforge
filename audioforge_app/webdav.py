@@ -304,8 +304,8 @@ def local_url(path):
 
 # --- ukládání hudby do cloudu ---
 def writable(acc):
-    """OneDrive má program povolený jen ke čtení hudby."""
-    return acc.get("type") != "onedrive"
+    """OneDrive má program povolený jen ke čtení hudby, dokud si uživatel nevybere, že na něj chce ukládat."""
+    return acc.get("type") != "onedrive" or bool(acc.get("music"))
 
 
 def upload(acc, folder, name, file):
@@ -315,9 +315,12 @@ def upload(acc, folder, name, file):
     def there():
         return next((x for x in listing(acc, folder) if x[0].lower() == name.lower()), None)
 
-    def go(_od):
+    def go(od):
+        one = acc.get("type") == "onedrive"
+        if one:
+            od.mkdirs(acc, folder)
         at = ""
-        for part in [x for x in folder.split("/") if x]:
+        for part in [] if one else [x for x in folder.split("/") if x]:
             at += "/" + part
             try:
                 _req(acc, at + "/", "MKCOL").close()
@@ -329,8 +332,11 @@ def upload(acc, folder, name, file):
         if x:
             return x[1], False, Stat(x[4], x[3])
         size = os.path.getsize(file)
-        with open(file, "rb") as f:
-            _req(acc, f"{folder.rstrip('/')}/{name}", "PUT", {"Content-Type": "application/octet-stream", "Content-Length": str(size)}, f, timeout=300).close()
+        if one:
+            od.put_file(acc, f"{folder.rstrip('/')}/{name}", file)
+        else:
+            with open(file, "rb") as f:
+                _req(acc, f"{folder.rstrip('/')}/{name}", "PUT", {"Content-Type": "application/octet-stream", "Content-Length": str(size)}, f, timeout=300).close()
         x = there()
         if not x or x[3] != size:
             raise DavError("Soubor se nenahrál celý")

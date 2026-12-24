@@ -1,5 +1,9 @@
 # Změny
 
+## 1.7.1 – 24. 12. 2026
+
+- **Ukládání na OneDrive:** skladby ze SoundCloudu jdou uložit i tam. Při prvním výběru OneDrivu se v prohlížeči jednou potvrdí povolení zápisu.
+
 ## 1.7.0 – 24. 12. 2026
 
 - **Uložení ze SoundCloudu:** skladbu, u které autor povolil stažení nebo ji dal pod volnou licenci, jde uložit do složky v cloudu nebo v počítači, i se značkami a obalem. V hledání je označená „jde uložit“ a po uložení je hned v Knihovně. Výchozí je složka SoundCloud vedle vaší hudby v cloudu, jinou vyberete tlačítkem Kam ukládat.

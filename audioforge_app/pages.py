@@ -910,7 +910,7 @@ class SoundCloudPage(Page):
         """Kam ukládat: složka v cloudu, nebo v počítači."""
         b = self.sender()
         m = [("folder", _("Složka v počítači…"), self.pick_local)]
-        if any(webdav.writable(a) for a in store.get("clouds")):
+        if store.get("clouds"):
             m.insert(0, ("cloud", _("Složka v cloudu…"), self.pick_cloud))
             m += [None, ("restore", _("Výchozí: SoundCloud ve složce s hudbou"), lambda: self.set_dest({}))]
         styled_menu(self, m).exec(b.mapToGlobal(b.rect().bottomLeft()))
@@ -925,9 +925,29 @@ class SoundCloudPage(Page):
             self.set_dest({"acc": "", "path": p})
 
     def pick_cloud(self):
-        d = CloudPick(self, [a for a in store.get("clouds") if webdav.writable(a)])
+        d = CloudPick(self, store.get("clouds"))
         if d.exec():
-            self.set_dest({"acc": d.acc["id"], "path": d.path})
+            to = {"acc": d.acc["id"], "path": d.path}
+            self.grant(d.acc, lambda: self.set_dest(to))
+
+    def grant(self, acc, then):
+        """OneDrive má program povolený jen ke čtení; zápis se jednou potvrdí v prohlížeči."""
+        if webdav.writable(acc):
+            return then()
+        from . import onedrive
+        if not ask(self, _("Aby šlo ukládat na OneDrive, povolte AudioForge v prohlížeči zápis. Přihlaste se ke stejnému účtu ({n}). Pokračovat?").format(n=acc.get("user") or acc["name"])):
+            return None
+        self.dest.setText(_("Dokončete přihlášení v prohlížeči…"))
+
+        def done(_a):
+            self.app.toast(_("Zápis na OneDrive je povolený."))
+            then()
+
+        def fail(e):
+            self.show_dest()
+            self.app.toast(_("Přihlášení vypršelo, zkuste to znovu.") if str(e) == "cancel" else _("Přihlášení se nepovedlo: {e}").format(e=e))
+        workers.run(lambda: onedrive.connect(lambda u: self.app.call.emit(lambda: webbrowser.open(u)), old=acc, music=True), done, fail, pool="login")
+        return None
 
     def save(self, ts):
         """Uloží skladby jednu po druhé; co autor stáhnout nepovolil, přeskočí a řekne to."""
@@ -935,6 +955,8 @@ class SoundCloudPage(Page):
         if not ts:
             return self.app.toast(_("Nejdřív v seznamu vyberte skladbu."))
         if not store.get("sc_dir") and not any(webdav.writable(a) for a in store.get("clouds")):
+            if store.get("clouds"):         # jen OneDrive bez zápisu: jednou ho povolit a pak ukládat
+                return self.grant(store.get("clouds")[0], lambda: self.save(ts))
             self.pick_local()
             if not store.get("sc_dir"):
                 return None

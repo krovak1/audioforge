@@ -542,21 +542,49 @@ def test_onedrive():
             self.wfile.write(b)
 
         def do_POST(self):
-            q = {k: v[0] for k, v in urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
+            raw = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            if self.path.startswith("/me/"):
+                return self.graph_post(json.loads(raw))
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(raw).items()}
             if q["grant_type"] == "authorization_code":
                 h = base64.urlsafe_b64encode(hashlib.sha256(q["code_verifier"].encode()).digest()).rstrip(b"=").decode()
                 if h != st["challenge"] or q["code"] != "K0D":
                     return self.out({"error": "invalid_grant"}, 400)
             elif q["refresh_token"] != f"rt{st['n']}":
                 return self.out({"error": "invalid_grant"}, 400)
+            st["scope"] = q["scope"]
             st["n"] += 1
-            return self.out({"access_token": f"at{st['n']}", "refresh_token": f"rt{st['n']}", "expires_in": 3600})
+            return self.out({"scope": st.get("give") or q["scope"], "access_token": f"at{st['n']}", "refresh_token": f"rt{st['n']}", "expires_in": 3600})
 
         def do_PUT(self):
             b = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path == "/up":
+                assert not self.headers["Authorization"]
+                a = int(self.headers["Content-Range"].split()[1].split("-")[0])
+                st["parts"] = st.get("parts", 0) + 1
+                if st["parts"] == 2:            # výpadek uprostřed nahrávání
+                    return self.out({}, 503)
+                with open(st["up"], "r+b" if a else "wb") as f:
+                    f.seek(a)
+                    f.write(b)
+                return self.out({}, 202)
             assert self.headers["Authorization"] == f"Bearer at{st['n']}"
             app[urllib.parse.unquote(self.path).split(":/")[1].rstrip(":")] = b
             self.out({}, 201)
+
+        def graph_post(self, b):
+            assert self.headers["Authorization"] == f"Bearer at{st['n']}"
+            if "Files.ReadWrite " not in st["scope"]:
+                return self.out({}, 403)
+            rel = urllib.parse.unquote(self.path)[len("/me/drive/root"):].strip(":/")
+            if rel.endswith("createUploadSession"):
+                st["up"] = os.path.join(root, rel[:-len("createUploadSession")].strip(":/"))
+                return self.out({"uploadUrl": f"http://127.0.0.1:{self.server.server_port}/up"})
+            p = os.path.join(root, rel[:-len("children")].strip(":/"), b["name"])
+            if os.path.isdir(p):
+                return self.out({}, 409)
+            os.mkdir(p)
+            return self.out({}, 201)
 
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
@@ -579,7 +607,7 @@ def test_onedrive():
             if self.headers.get("Authorization") != f"Bearer at{st['n']}":
                 return self.out({}, 401)
             if p == "/me/drive":
-                return self.out({"owner": {"user": {"displayName": "Marek"}}})
+                return self.out({"id": st.get("drive", "d1"), "owner": {"user": {"displayName": "Marek"}}})
             if p.startswith("/me/drive/special/approot"):
                 f = p.partition(":/")[2]
                 if not f:
@@ -590,7 +618,7 @@ def test_onedrive():
             if rel.endswith("children"):
                 rel = rel[:-len("children")].strip(":/")
                 names = sorted(os.listdir(os.path.join(root, rel)))
-                v = [{"name": n, "size": 5, **({"folder": {}} if os.path.isdir(os.path.join(root, rel, n)) else {"file": {}})} for n in names]
+                v = [{"name": n, "size": os.path.getsize(os.path.join(root, rel, n)), **({"folder": {}} if os.path.isdir(os.path.join(root, rel, n)) else {"file": {}})} for n in names]
                 return self.out({"value": v})
             return self.out({"@microsoft.graph.downloadUrl": f"http://127.0.0.1:{self.server.server_port}/dl/{urllib.parse.quote(rel)}"})
     port = serve(H)
@@ -598,7 +626,7 @@ def test_onedrive():
 
     def browser(url):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
-        assert q["scope"] == "Files.Read Files.ReadWrite.AppFolder offline_access"
+        assert q["scope"] == st.get("want", "Files.Read Files.ReadWrite.AppFolder offline_access")
         st["challenge"] = q["code_challenge"]
         back = f"{q['redirect_uri']}/?" + urllib.parse.urlencode({"code": "K0D", "state": q["state"]})
         threading.Thread(target=lambda: urllib.request.urlopen(back).read()).start()
@@ -620,6 +648,49 @@ def test_onedrive():
     os.remove(os.path.join(root, "historie-aaaa1111-2026.json"))
     onedrive._access.clear()
     assert webdav.history_list(acc)
+    # ukládání hudby: zápis se povolí až na vyžádání, jen pro stejný účet a jen když ho uživatel opravdu odsouhlasil
+    big = os.path.join(TMP, "velky.bin")
+    with open(big, "wb") as f:
+        f.write(os.urandom(onedrive.PART * 2 + 12345))
+    assert not webdav.writable(acc)
+    st["want"] = onedrive.SCOPES_M
+    for k, v in (("drive", "jiny"), ("give", "Files.Read Files.ReadWrite.AppFolder")):
+        keep = dict(onedrive._access), store.get_secret("od-" + acc["id"]), st["n"]
+        orig = onedrive._post
+
+        def post(url, data):
+            if k == "give":
+                st[k] = v
+            r = orig(url, data)
+            st[k] = v
+            return r
+        onedrive._post = post
+        try:
+            onedrive.connect(browser, timeout=10, old=acc, music=True)
+            raise SystemExit("nemělo projít: " + k)
+        except onedrive.OneDriveError:
+            pass
+        onedrive._post = orig
+        del st[k]
+        assert not webdav.writable(acc) and store.get_secret("od-" + acc["id"]) == keep[1]
+        onedrive._access.clear()
+        onedrive._access.update(keep[0])
+        st["n"] = keep[2]
+    assert onedrive.connect(browser, timeout=10, old=acc, music=True) is acc and webdav.writable(acc)
+    p, new, s = webdav.upload(acc, "/Hudba č/SoundCloud", "Kapela - Píseň #1.mp3", big)
+    f = os.path.join(root, "Hudba č", "SoundCloud", "Kapela - Píseň #1.mp3")
+    assert (p, new, s.st_size) == ("/Hudba č/SoundCloud/Kapela - Píseň #1.mp3", True, os.path.getsize(big))
+    assert open(f, "rb").read() == open(big, "rb").read() and st["parts"] == 4
+    assert webdav.upload(acc, "/Hudba č/SoundCloud", "Kapela - Píseň #1.mp3", big)[1] is False and st["parts"] == 4
+    onedrive._access.clear()                    # po restartu si zápis drží
+    webdav.upload(acc, "/", "x.mp3", big)
+    st["scope"] = "Files.Read"                  # povolení zrušené jinde: program to pozná a příště se zeptá znovu
+    try:
+        webdav.upload(acc, "/", "y.mp3", big)
+        webdav.upload(acc, "/Nová", "y.mp3", big)
+        raise SystemExit("mělo odmítnout")
+    except webdav.DavError as e:
+        assert "OneDrive" in str(e) and not webdav.writable(acc)
     st["n"] += 5                                # uživatel přístup zrušil
     onedrive._access.clear()
     try:
