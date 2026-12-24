@@ -173,6 +173,35 @@ def test_soundcloud_save_ui():
         no = player.Track.from_dict(t.to_dict() | {"path": "https://soundcloud.com/x/n", "title": "Nejde"})
         sc.save([t, no])
         wait(lambda: any("Uloženo a v knihovně: Kapela - Píseň" in s and "nepovolil" in s and "Nejde" in s for s in said))
+        # filtr: jen povolené, hledá víc do hloubky; u setu se neznámé ukážou s poznámkou
+        mk = lambda n, **k: soundcloud.track({"title": f"K - S{n}", "url": f"https://soundcloud.com/x/s{n}", "duration": 9.0, **k})      # noqa: E731
+        asked, old = [], (soundcloud.search, soundcloud.link)
+        soundcloud.search = lambda q, n=40: asked.append(n) or [mk(1, license="cc-by"), mk(2, license="all-rights-reserved"), mk(3, af_downloadable=True)]
+        soundcloud.link = lambda u, limit=300: [mk(1, license="cc-by"), mk(9)]
+        names = lambda: [r["title"] for r in sc.ls.m.rows]          # noqa: E731
+        sc.q.setText("něco")
+        sc.search()
+        wait(lambda: names() == ["S1", "S2", "S3"])
+        assert ["jde stáhnout" in r["sub"] for r in sc.ls.m.rows] == [True, False, True]
+        sc.only.setCurrentIndex(1)
+        sc.only.activated.emit(1)
+        wait(lambda: names() == ["S1", "S3"])
+        assert asked == [40, 200]
+        sc.only.setCurrentIndex(0)
+        sc.only.activated.emit(0)
+        assert names() == ["S1", "S2", "S3"] and asked == [40, 200]
+        sc.only.setCurrentIndex(1)
+        sc.q.setText("https://soundcloud.com/x/sets/y")
+        sc.search()
+        wait(lambda: names() == ["S1", "S9"])
+        assert "ověří se" in sc.ls.m.rows[1]["sub"]
+        sc.only.setCurrentIndex(0)
+        soundcloud.search, soundcloud.link = old
+        # totéž místo ukazuje a mění i Nastavení
+        W.go("set")
+        wait(lambda: TMP in W.pages["set"].sc_where.text())
+        sc.set_dest({"acc": "", "path": os.path.join(TMP, "jinam")})
+        wait(lambda: "jinam" in W.pages["set"].sc_where.text() and "jinam" in sc.dest.text())
         files_ = {"/": [("Hudba", "/Hudba", True, 0), ("a.mp3", "/a.mp3", False, 5)], "/Hudba": []}
         webdav.listdir = lambda acc, p="/", password=None: files_[p]
         a = {"id": "q1", "name": "pCloud", "user": "u", "url": "http://x/"}

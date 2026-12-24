@@ -4,7 +4,7 @@ import threading
 import time
 import webbrowser
 
-from PyQt6.QtCore import QTimer, Qt
+from PyQt6.QtCore import QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit,
                              QListWidget, QListWidgetItem, QMessageBox, QScrollArea, QSplitter, QStackedWidget, QTabBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -877,6 +877,8 @@ class CloudPage(Page):
 
 
 class SoundCloudPage(Page):
+    where = pyqtSignal(str)         # kam se ukládá, ukazuje to i Nastavení
+
     def __init__(self, app):
         super().__init__(app, "SoundCloud", _("hledání, odkazy na skladby, sety a profily"))
         self.gen = 0
@@ -885,6 +887,13 @@ class SoundCloudPage(Page):
         self.q.returnPressed.connect(self.search)
         h = QHBoxLayout()
         h.addWidget(self.q, 1)
+        self.only = QComboBox()
+        self.only.addItem(_("Vše"), False)
+        self.only.addItem(_("Jde stáhnout"), True)
+        self.only.setToolTip(_("Jde stáhnout ukáže jen skladby, u kterých to autor povolil."))
+        self.only.activated.connect(self.filter)
+        self.found, self.wide = [], True        # výsledky bez filtru; hledalo se už i do hloubky?
+        h.addWidget(self.only)
         h.addWidget(button(_("Hledat"), "search", self.search, "Primary"))
         h.addWidget(button(_("Přehrát vše"), "play", lambda: self.all(True)))
         h.addWidget(button(_("Přidat vše"), "plus", lambda: self.all(False)))
@@ -898,17 +907,20 @@ class SoundCloudPage(Page):
         self.foot = label("", "Muted")
         self.up = button(_("Aktualizovat modul"), "update", self.update_mod)
         self.dest = label("", "Muted")
+        self.where_b = button(_("Kam ukládat"), "folder", lambda: self.choose(self.where_b))
         self.v.addLayout(Flow(self.dest, None, button(_("Uložit vybrané"), "save", lambda: self.save([r["obj"] for r in self.ls.selected()]),
                                                       tip=_("Uloží vybrané skladby do složky a přidá je do knihovny")),
-                              button(_("Kam ukládat"), "folder", self.choose), stretch=False))
+                              self.where_b, stretch=False))
         self.v.addLayout(Flow(self.foot, None, self.up, stretch=False))
 
     def show_dest(self):
-        workers.run(sc_save.place, lambda r: self.dest.setText(_("Ukládá se do {p}").format(p=sc_save.text(*r))), lambda e: self.dest.setText(str(e)))
+        def say(s):
+            self.dest.setText(s)
+            self.where.emit(s)
+        workers.run(sc_save.place, lambda r: say(_("Ukládá se do {p}").format(p=sc_save.text(*r))), lambda e: say(str(e)))
 
-    def choose(self):
-        """Kam ukládat: složka v cloudu, nebo v počítači."""
-        b = self.sender()
+    def choose(self, b):
+        """Kam ukládat: složka v cloudu, nebo v počítači. b: tlačítko, pod kterým se nabídka otevře."""
         m = [("folder", _("Složka v počítači…"), self.pick_local)]
         if store.get("clouds"):
             m.insert(0, ("cloud", _("Složka v cloudu…"), self.pick_cloud))
@@ -938,6 +950,7 @@ class SoundCloudPage(Page):
         if not ask(self, _("Aby šlo ukládat na OneDrive, povolte AudioForge v prohlížeči zápis. Přihlaste se ke stejnému účtu ({n}). Pokračovat?").format(n=acc.get("user") or acc["name"])):
             return None
         self.dest.setText(_("Dokončete přihlášení v prohlížeči…"))
+        self.where.emit(self.dest.text())
 
         def done(_a):
             self.app.toast(_("Zápis na OneDrive je povolený."))
@@ -1007,15 +1020,18 @@ class SoundCloudPage(Page):
         if not s:
             return
         self.gen += 1
-        gen = self.gen
+        gen, link = self.gen, soundcloud.is_link(s)
+        # povolených skladeb je málo, s filtrem se proto hledá mezi více výsledky
+        n = 200 if self.only.currentData() else 40
+        self.found, self.wide = [], link or n > 40
         self.ls.m.set([])
         self.ls.empty = _("Hledám…")
+        self.ls.viewport().update()
 
         def done(ts):
             if gen == self.gen:
-                self.ls.empty = _("Nic se nenašlo.")
-                self.ls.m.set([{"title": t.title, "sub": " · ".join(x for x in (t.artist, t.genre, _("jde uložit") if soundcloud.may.get(t.path) else "") if x),
-                                "image": t.cover, "right": fmt(t.duration) if t.duration else "", "obj": t} for t in ts])
+                self.found = ts
+                self.show_found()
 
         def fail(e):
             if gen == self.gen:
@@ -1023,7 +1039,22 @@ class SoundCloudPage(Page):
                                  if isinstance(e, soundcloud.Missing) else
                                  _("SoundCloud neodpověděl. Zkuste Aktualizovat modul.") + f"\n\n{str(e)[-200:]}")
                 self.ls.viewport().update()
-        workers.run((lambda: soundcloud.link(s)) if soundcloud.is_link(s) else (lambda: soundcloud.search(s)), done, fail)
+        workers.run((lambda: soundcloud.link(s)) if soundcloud.is_link(s) else (lambda: soundcloud.search(s, n)), done, fail)
+
+    def filter(self):
+        if self.only.currentData() and not self.wide:
+            self.search()
+        elif self.found:
+            self.show_found()
+
+    def show_found(self):
+        """Výsledky podle filtru. U setů a profilů SoundCloud povolení neposílá, zjistí se až při uložení."""
+        only, may = self.only.currentData(), soundcloud.may
+        note = {True: _("jde stáhnout"), None: _("ověří se při uložení") if only else ""}
+        self.ls.empty = _("Žádnou z nalezených skladeb autor stáhnout nepovolil. Přepněte na Vše.") if only and self.found else _("Nic se nenašlo.")
+        self.ls.m.set([{"title": t.title, "sub": " · ".join(x for x in (t.artist, t.genre, note.get(may.get(t.path), "")) if x), "image": t.cover,
+                        "right": fmt(t.duration) if t.duration else "", "obj": t} for t in self.found if not only or may.get(t.path) is not False])
+        self.ls.viewport().update()
 
     def all(self, play):
         ts = [copy(r["obj"]) for r in self.ls.m.rows]

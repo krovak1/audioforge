@@ -94,6 +94,12 @@ class SettingsPage(Page):
         f.addRow(_("Domů vybírá hudbu"), self.home_from)
         b.addLayout(f)
         b.addWidget(label(_("Složky z cloudu přidáte do knihovny na kartě Cloud. Skladba, která je v počítači i v cloudu, se ukáže jen jednou, a to z místa, které má přednost."), "Muted", True))
+        b = box("SoundCloud")
+        self.sc_where, self.sc_linked = label("", "Muted", True), False
+        b.addWidget(label(_("Kam se ukládá hudba stažená ze SoundCloudu:")))
+        b.addWidget(self.sc_where)
+        self.sc_btn = button(_("Změnit složku"), "folder", lambda: self.app.pages["sc"].choose(self.sc_btn))
+        b.addLayout(Flow(self.sc_btn, None, stretch=False))
         b = box(_("Měsíční a roční přehled"))
         b.addWidget(label(_("Best of na kartě Domů se skládá z toho, co opravdu dohrajete. Aby byl na počítači i mobilu stejný, ukládá se historie do složky AudioForge "
                             "ve vašem připojeném cloudu: jen interpret, název, album, počet přehrání a doba poslechu. "
@@ -145,6 +151,11 @@ class SettingsPage(Page):
 
     def shown(self):
         self.fill_history()
+        sc = self.app.pages["sc"]
+        if not self.sc_linked:
+            self.sc_linked = True
+            sc.where.connect(self.sc_where.setText)
+        sc.show_dest()
 
     def fill_history(self):
         self.hist.clear()

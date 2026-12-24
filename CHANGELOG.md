@@ -1,5 +1,10 @@
 # Změny
 
+## 1.7.2 – 24. 12. 2026
+
+- **SoundCloud, filtr Vše / Jde stáhnout:** ukáže jen skladby, u kterých autor povolil stažení. S filtrem se hledá mezi více výsledky.
+- **Kam se stahuje ze SoundCloudu** jde určit i v Nastavení.
+
 ## 1.7.1 – 24. 12. 2026
 
 - **Ukládání na OneDrive:** skladby ze SoundCloudu jdou uložit i tam. Při prvním výběru OneDrivu se v prohlížeči jednou potvrdí povolení zápisu.
