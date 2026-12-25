@@ -4,7 +4,7 @@ import os
 import sys
 import time
 
-from PyQt6.QtCore import QLibraryInfo, QSize, Qt, QTimer, QTranslator, pyqtSignal
+from PyQt6.QtCore import QEvent, QLibraryInfo, QSize, Qt, QTimer, QTranslator, pyqtSignal
 from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
@@ -337,6 +337,39 @@ class MainWindow(QMainWindow):
         if lastfm.logged():
             QTimer.singleShot(4000, self.pl.flush_scrobbles)
         QTimer.singleShot(6000, self.pl.sync_history)
+        self.pl.settingsChanged.connect(self.settings_came)
+        self.sync_t = QTimer(self)
+        self.sync_t.timeout.connect(self.pl.sync_history)
+        self.sync_t.start(60_000)       # do cloudu se sáhne nejvýš jednou za pět minut
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and hasattr(self, "sync_t"):
+            self.pl.sync_history(wait=60)       # třeba se mezitím něco změnilo v mobilu
+
+    def settings_came(self, c):
+        """Nastavení převzaté z mobilu, jiného počítače nebo ze zálohy se ukáže hned."""
+        p = self.pages
+        if "backup" in c:
+            self.set_skin(store.get("theme"))
+            self.apply_tray()
+            p["eq"].fill()
+            p["eq"].shown()
+            p["lib"].src.setCurrentIndex(max(0, p["lib"].src.findData(store.get("lib_src"))))
+            self.toast(_("Nastavení je obnovené ze zálohy. Celé se projeví po novém spuštění."))
+        if c & {"backup", "view"}:
+            p["home"].show_view()
+        if c & {"backup", "home"}:
+            p["home"].dirty()
+        if "tags" in c:
+            p["lib"].tag.setCurrentIndex(store.get("lib_tag"))
+            if p["lib"].loaded:
+                p["lib"].reload()
+        if "radio" in c:
+            p["radio"].favs_changed()
+        if c & {"backup", "roots"}:
+            p["lib"].scan(quiet=True)
+        p["set"].refresh()
 
     # --- vzhled ---
     def set_skin(self, sid, first=False):

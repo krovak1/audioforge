@@ -1,5 +1,12 @@
 # Změny
 
+## 1.8.0 – 25. 12. 2026
+
+- **Společné nastavení s mobilem:** pořadí a výběr řad na Domů, velikost obrázků, filtr ID3 tagů, hraní po konci playlistu, hledání textů a oblíbená rádia jsou stejné v počítači i v mobilu. Změna na jednom zařízení se sama ukáže na druhém, vyhrává ta novější.
+- **Záloha ostatního nastavení** ve stejné složce AudioForge v cloudu, zvlášť pro počítač a zvlášť pro mobil. Hesla, přihlášení ani klíče se do ní neukládají.
+- **Obnova po čisté instalaci:** stačí připojit stejný cloud a samy se vrátí playlisty, oblíbené, historie, složky knihovny i nastavení. V Nastavení jde záloha obnovit i ručně a je tam vidět, která zařízení se synchronizují a kdy se naposledy změnila.
+- Synchronizuje se častěji: každých pět minut a po návratu do okna.
+
 ## 1.7.2 – 24. 12. 2026
 
 - **SoundCloud, filtr Vše / Jde stáhnout:** ukáže jen skladby, u kterých autor povolil stažení. S filtrem se hledá mezi více výsledky.

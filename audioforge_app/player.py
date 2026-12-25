@@ -5,7 +5,7 @@ import time
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
-from . import autodj, history, home, lastfm, library, playlistio, radio, share, soundcloud, store, tags, webdav, workers
+from . import autodj, history, home, lastfm, library, playlistio, radio, share, shared_settings, soundcloud, store, tags, webdav, workers
 from .engine import Engine, Plan, Source
 from .i18n import tr as _
 from .streams import ffmpeg, split_title
@@ -23,6 +23,7 @@ class Player(QObject):
     toast = pyqtSignal(str)
     lastfmChanged = pyqtSignal()
     mixing = pyqtSignal(bool)
+    settingsChanged = pyqtSignal(object)    # množina toho, co se v nastavení převzalo odjinud
     historyChanged = pyqtSignal(bool)   # True: přišlo něco z jiného zařízení
     listsChanged = pyqtSignal()         # synchronizace změnila uložené playlisty
 
@@ -44,6 +45,7 @@ class Player(QObject):
         self.fav_t.setSingleShot(True)
         self.fav_t.timeout.connect(lambda: self.sync_history(True))
         self.listsChanged.connect(self.fav_changed)
+        store.watch = self.shared_changed
         self.dj_from = self.dj_start = 0.0      # odkud v Auto DJ hraje aktuální a začne další skladba
         self.console = None                     # DJ pult, když zrovna ovládá zvuk
         self.engine = e = Engine(c["volume"] / 100, c["device"])
@@ -380,9 +382,14 @@ class Player(QObject):
             workers.run(lambda: history.add(t, 0, s), pool="serial")
         self.heard, self.noted = 0.0, None
 
-    def sync_history(self, now=False, done=None, fail=None):
-        """Společná historie v cloudu; samo nejvýš jednou za čtvrt hodiny."""
-        if not now and not history.due():
+    def shared_changed(self):
+        """Změna nastavení, které je společné s mobilem: čas si poznamenat hned a za chvíli ji poslat."""
+        workers.run(shared_settings.note, pool="share")
+        self.fav_t.start(5000)
+
+    def sync_history(self, now=False, done=None, fail=None, wait=300):
+        """Společná historie v cloudu; samo nejvýš jednou za pět minut, po návratu do okna za minutu."""
+        if not now and not history.due(wait):
             return
 
         def ok(r):
@@ -391,9 +398,16 @@ class Player(QObject):
                 self.listsChanged.emit()
             if r[0]:
                 self.historyChanged.emit(True)
+            self.took_settings()
             if done:
                 done(r)
         workers.run(history.sync, ok, fail, pool="history")
+
+    def took_settings(self):
+        if shared_settings.changed:
+            c = set(shared_settings.changed)
+            shared_settings.changed.clear()
+            self.settingsChanged.emit(c)
 
     # --- pokračování na jiném zařízení ---
     def push_queue(self, playing=None):

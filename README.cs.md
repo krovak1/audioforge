@@ -19,6 +19,7 @@ Přehrávač hudby a internetových rádií pro Linux a Windows 10/11. Modernizo
 - **Rádia celého světa:** filtry podle země, žánru, jazyka, formátu a kvality, řazení, oblíbené, vlastní stanice.
 - **Domů:** Proud (hudba podle vás, která nekončí), Daily Mix, měsíční a roční Best of a řady s obaly z vaší knihovny.
 - **Společné s mobilem:** přes stejný cloud (pCloud/WebDAV, OneDrive) jsou v počítači i v [AudioForge pro Android](https://github.com/krovak1/audioforge-android) stejné Daily Mixy, playlisty i oblíbené skladby a hudba pokračuje tam, kde jste na druhém zařízení skončili.
+- **Společné nastavení:** vzhled karty Domů, filtr ID3 a oblíbená rádia jsou v počítači i mobilu stejné, ostatní nastavení se zálohuje do vašeho cloudu a po čisté instalaci se samo vrátí. Hesla se neukládají.
 - **Texty skladeb:** běží s hudbou, klepnutí na řádek přetočí skladbu. Z `.lrc`, ze značek nebo z LRCLIB; jdou posunout, vyměnit a uložit.
 - **Rozpoznávání hudby:** doplní chybějící značky a obal podle zvuku (AcoustID) nebo podle názvu souboru (MusicBrainz).
 - **Nahrávání rádia do MP3:** rozdělí skladby, vyplní ID3 a běží i při poslechu něčeho jiného.

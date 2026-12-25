@@ -221,6 +221,13 @@ class RadioPage(Page):
             self.more = False
             self.fetch()
 
+    def favs_changed(self):
+        """Oblíbená rádia přišla z mobilu."""
+        if self.mode == "fav":
+            self.reload()
+        elif self.mode == "all":
+            self.ls.m.set([self.row(s) for s in self.data])
+
     def activate(self, d):
         if d.get("file"):
             self.app.add_paths([d["file"]], play=True)

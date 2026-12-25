@@ -1,12 +1,13 @@
 """Nastavení a informace o aplikaci."""
+import datetime
 import os
 import webbrowser
 
 from PyQt6.QtMultimedia import QMediaDevices
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QScrollArea, QVBoxLayout,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QMessageBox, QScrollArea, QVBoxLayout,
                              QWidget)
 
-from . import history, home, store, theme, webdav, workers
+from . import history, home, shared_settings, store, theme, webdav, workers
 from .dialogs import KeyDialog
 from .config import CHANNEL, REPO, VERSION
 from .i18n import tr as _
@@ -44,7 +45,9 @@ class SettingsPage(Page):
             c.setChecked(store.get(key))
             c.toggled.connect(lambda x: (store.put(key, x), fn and fn()))
             b.addWidget(c)
+            self.checks.append((c, key))
             return c
+        self.checks = []
         b = box(_("Zvuk"))
         self.dev = QComboBox()
         self.dev.setMinimumWidth(320)
@@ -100,20 +103,23 @@ class SettingsPage(Page):
         b.addWidget(self.sc_where)
         self.sc_btn = button(_("Změnit složku"), "folder", lambda: self.app.pages["sc"].choose(self.sc_btn))
         b.addLayout(Flow(self.sc_btn, None, stretch=False))
-        b = box(_("Měsíční a roční přehled"))
-        b.addWidget(label(_("Best of na kartě Domů se skládá z toho, co opravdu dohrajete. Aby byl na počítači i mobilu stejný, ukládá se historie do složky AudioForge "
-                            "ve vašem připojeném cloudu: jen interpret, název, album, počet přehrání a doba poslechu. "
-                            "Ve stejné složce jsou i společné Daily Mixy, playlisty a místo, kde jste přestali poslouchat."), "Muted", True))
+        b = box(_("Synchronizace mezi počítačem a mobilem"))
+        b.addWidget(label(_("Ve složce AudioForge ve vašem cloudu jsou společné playlisty, oblíbené, Daily Mixy, historie poslechu pro Best of a místo, kde jste skončili. "
+                            "Společné je i nastavení: řady a velikost obrázků na kartě Domů, filtr ID3 tagů, hraní po konci playlistu, hledání textů a oblíbená rádia. "
+                            "Ostatní nastavení se tam zálohuje zvlášť pro počítač a zvlášť pro mobil. Hesla ani přihlášení se nikam neukládají."), "Muted", True))
         self.hist = QComboBox()
         self.hist.setMinimumWidth(320)
         self.hist.activated.connect(lambda _i: self.pick_history())
         f = QFormLayout()
-        f.addRow(_("Historii ukládat"), self.hist)
+        f.addRow(_("Ukládat do"), self.hist)
         b.addLayout(f)
         self.hist_status = label("", "Muted", True)
-        self.hist_btn = button(_("Synchronizovat"), "update", self.sync_history)
-        b.addLayout(Flow(self.hist_btn))
+        self.hist_btn = button(_("Sladit teď"), "update", self.sync_history)
+        self.back_btn = button(_("Obnovit nastavení ze zálohy"), "restore", self.restore)
+        b.addLayout(Flow(self.hist_btn, self.back_btn, stretch=False))
         b.addWidget(self.hist_status)
+        self.others = label("", "Muted", True)
+        b.addWidget(self.others)
         self.fill_history()
         b = box(_("Rozpoznávání hudby"))
         au = QCheckBox(_("Po načtení knihovny samo doplnit značky skladbám, které je nemají"))
@@ -149,7 +155,34 @@ class SettingsPage(Page):
         v.addWidget(card(a))
         v.addStretch()
 
+    def refresh(self):
+        """Hodnoty, které se mohly změnit odjinud."""
+        for c, k in self.checks:
+            c.blockSignals(True)
+            c.setChecked(store.get(k))
+            c.blockSignals(False)
+        for b, k in ((self.lang, "lang"), (self.scale, "classic_scale"), (self.home_from, "home_from")):
+            b.setCurrentIndex(max(0, b.findData(store.get(k))))
+        self.dir.setText(out_dir())
+        self.show_devices()
+
+    def show_devices(self):
+        """Ostatní zařízení a kdy na nich naposledy něco přibylo."""
+        l = shared_settings.devices() if history.target() else []
+        self.back_btn.setVisible(bool(l) and shared_settings.backup() is not None)
+        self.others.setVisible(bool(l))
+        self.others.setText("\n".join(f"{n} · {'Android' if t == 'android' else _('počítač')}" + (" · " + datetime.datetime.fromtimestamp(ts / 1000).strftime("%d.%m.%Y %H:%M") if ts else "")
+                                      for n, t, ts in l[:8]))
+
+    def restore(self):
+        o = shared_settings.backup()
+        if o is None or QMessageBox.question(self, _("Obnovit nastavení"), _("Převzít vzhled, ekvalizér, složky knihovny a další nastavení, které uložil počítač „{n}“? Současné nastavení se přepíše.").format(
+                n=o.get("device") or "PC")) != QMessageBox.StandardButton.Yes:
+            return
+        workers.run(shared_settings.restore, lambda _r: self.pl.took_settings(), self.history_failed, pool="history")
+
     def shown(self):
+        self.refresh()
         self.fill_history()
         sc = self.app.pages["sc"]
         if not self.sc_linked:
@@ -199,7 +232,11 @@ class SettingsPage(Page):
 
     def sync_history(self):
         self.hist_status.setText(_("Synchronizuji…"))
-        self.pl.sync_history(True, lambda r: self.hist_status.setText(_("Synchronizováno, zařízení: {n}").format(n=r[1]) if history.target() else ""), self.history_failed)
+        self.pl.sync_history(True, self.synced, self.history_failed)
+
+    def synced(self, r):
+        self.hist_status.setText(_("Synchronizováno, zařízení: {n}").format(n=1 + len(shared_settings.devices())) if history.target() else "")
+        self.show_devices()
 
     def devices(self):
         self.dev.clear()

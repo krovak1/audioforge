@@ -216,8 +216,8 @@ def _moved(cid):
     return True
 
 
-def due():
-    return _last == 0 or time.monotonic() - _last > 900
+def due(wait=300):
+    return _last == 0 or time.monotonic() - _last > wait
 
 
 lists_changed = False

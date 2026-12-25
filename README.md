@@ -15,6 +15,7 @@ Music and internet radio player for Linux and Windows 10/11 – a modern take on
 - Playlists (M3U, M3U8, PLS) and an ID3 library with a tag and cover editor
 - Radio stations from around the world with filters and sorting, recording to tagged MP3 tracks
 - Auto DJ: detects tempo, beats and key, matches the beat, swaps the bass and mixes
+- Shared settings with the Android app through your own cloud (Home layout, ID3 filter, favourite stations), plus a backup that restores everything after a clean install; passwords are never stored
 - DJ console: two virtual turntables with scratching, sync, loops, cue points, effects, headphone cue and set recording
 - 10-band equalizer, visualizations with falling peaks and an oscilloscope, full screen
 - Built-in skins, custom colors and original Winamp 2.x `.wsz` skins

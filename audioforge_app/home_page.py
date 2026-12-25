@@ -478,7 +478,9 @@ class HomePage(Page):
         w.setSpacing(12)
         w.addWidget(label(_("Vítejte v AudioForge"), "H2"))
         w.addWidget(label(_("Přidejte složku s hudbou a tady se objeví náhodná alba, Daily Mix a další výběry z vaší knihovny."), "Muted", True))
-        w.addLayout(Flow(button(_("Přidat složku"), "folder", lambda: app.pages["lib"].add_root(), "Primary")))
+        w.addLayout(Flow(button(_("Přidat složku"), "folder", lambda: app.pages["lib"].add_root(), "Primary"),
+                         button(_("Obnovit z cloudu"), "restore", lambda: app.go("cloud"))))
+        w.addWidget(label(_("Už AudioForge jinde máte? Připojte stejný cloud a samy se vrátí playlisty, oblíbené, historie, vzhled karty Domů i nastavení."), "Muted", True))
         self.welcome = card(w)
         self.welcome.hide()
         self.box.addWidget(self.welcome)
@@ -541,8 +543,12 @@ class HomePage(Page):
     def set_view(self, k):
         if k != store.get("home_view"):
             store.put("home_view", k)
-            for s in self.shelves:
-                s.set_mode(k)
+            self.show_view()
+        self.paint_icons()
+
+    def show_view(self):
+        for s in self.shelves:
+            s.set_mode(store.get("home_view"))
         self.paint_icons()
 
     def paint_icons(self):
@@ -777,5 +783,7 @@ class LayoutDialog(QDialog):
         self.ls.setCurrentRow(r)
 
     def save(self):
-        store.put("home", [{"id": self.sid(r), "on": self.ls.item(r).checkState() == Qt.CheckState.Checked} for r in range(self.ls.count())])
+        from .shared_settings import keep
+        old = [x for x in store.get("home") if isinstance(x, dict) and isinstance(x.get("id"), str)]
+        store.put("home", keep(old, [{"id": self.sid(r), "on": self.ls.item(r).checkState() == Qt.CheckState.Checked} for r in range(self.ls.count())]))
         self.accept()

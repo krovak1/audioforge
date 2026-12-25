@@ -728,7 +728,7 @@ class CloudPage(Page):
             self.cb.addItem(f"{a['name']} – {a['user']}", a["id"])
         self.cb.setCurrentIndex(max(0, self.cb.findData(pick)) if self.cb.count() else -1)
         self.cb.setVisible(self.cb.count() > 0)
-        self.ls.empty = "" if self.cb.count() else _("Připojte OneDrive, pCloud nebo jiné úložiště a hudbu z něj přehrávejte bez stahování.") + "\n" + _("Do složky AudioForge se tam ukládá jen historie poslechu, jde to vypnout v Nastavení.")
+        self.ls.empty = "" if self.cb.count() else _("Připojte OneDrive, pCloud nebo jiné úložiště a hudbu z něj přehrávejte bez stahování.") + "\n" + _("Do složky AudioForge se tam ukládají playlisty, historie a nastavení společné s mobilem, jde to vypnout v Nastavení.")
         self.ls.m.set([])
         self.done_first = False
         self.acc = webdav.account(self.cb.currentData())

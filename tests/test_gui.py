@@ -555,6 +555,51 @@ def best_checks(pg, rows):
     pl.history.clear()
 
 
+def test_shared_settings():
+    """Nastavení převzaté z mobilu se ukáže bez nového spuštění a vlastní změna se hned poznamená."""
+    from audioforge_app import history, home, share, shared_settings as ss
+    st, pg, old = W.pages["set"], W.pages["home"], {k: store.get(k) for k in ("home", "home_view", "go_on", "lib_tag", "radio_fav", "theme", "set_synced")}
+    phone = os.path.join(share.folder(), "nastaveni-telefon1.json")
+    try:
+        W.go("home")
+        store.write_json(phone, {"v": 1, "device": "Můj telefon", "type": "android", "ts": 1766650000000, "shared": {
+            "view": [5, "list"], "go_on": [5, False], "tags": [5, 1], "home": [5, [{"id": "saved", "on": False}, {"id": "offline", "on": True}, {"id": "daily", "on": True}]],
+            "radio:http://t/": [5, {"name": "Z mobilu", "url": "http://t/"}]}})
+        ss.exchange()
+        W.pl.took_settings()
+        assert store.get("home_view") == "list" and not store.get("go_on") and not ss.changed
+        assert not next(c for c, k in st.checks if k == "go_on").isChecked() and W.pages["lib"].tag.currentIndex() == 1
+        assert pg.views["list"][0].isChecked() and [x["id"] for x in home.layout()][:3] == ["saved", "daily", "best"]
+        from audioforge_app.home_page import LayoutDialog
+        d = LayoutDialog(pg, [])
+        d.move_row(1)
+        d.save()
+        assert "offline" in [x["id"] for x in store.get("home")]             # řada jen z mobilu se úpravou tady neztratí
+        store.put("home_view", "big")
+        mine = lambda: store.read_json(os.path.join(share.folder(), f"nastaveni-{history.device()}.json"))["shared"]            # noqa: E731
+        wait(lambda: mine()["view"][1] == "big" and mine()["home"][1] == store.get("home"))
+        keep, history.target = history.target, lambda: {"id": "x"}
+        try:
+            W.go("set")
+            st.synced((False, 1))
+            assert "Můj telefon · Android" in st.others.text() and st.back_btn.isHidden()
+        finally:
+            history.target = keep
+        W.pl.settingsChanged.emit({"backup", "radio", "roots"})
+        assert not W.grab().isNull()
+    finally:
+        W.pl.fav_t.stop()
+        os.remove(phone)
+        for k, v in old.items():
+            store.put(k, v)
+        W.pl.fav_t.stop()
+        W.pages["lib"].tag.setCurrentIndex(old["lib_tag"])
+        W.pages["lib"].reload()
+        st.refresh()
+        pg.show_view()
+        pg.dirty()
+
+
 def test_cloud_library():
     """Tlačítko na kartě Cloud, přepínač v Knihovně a volba v Nastavení."""
     from audioforge_app import home, library, webdav

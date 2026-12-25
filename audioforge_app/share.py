@@ -1,6 +1,6 @@
 """Společné Daily Mixy, playlisty a místo přehrávání mezi počítačem a mobilem. Bez Qt.
 
-Ve složce AudioForge v cloudu má každé zařízení svoje soubory mixy-, playlisty-, fronta- a srdce-<zařízení>.json, píše jen
+Ve složce AudioForge v cloudu má každé zařízení svoje soubory mixy-, playlisty-, fronta-, srdce- a nastaveni-<zařízení>.json, píše jen
 do nich a cizí jen čte. Stejný formát i pravidla má AudioForge pro Android (Share.kt, Shared.kt).
 Skladba je [interpret, název, album, sekundy, umístění, konec cesty k souboru]; umístění je „pcloud:/cesta“, „onedrive:/cesta“, „dav:server/cesta“ nebo „radio:adresa“.
 """
@@ -20,7 +20,7 @@ from .i18n import tr as _
 from .library import fold
 from .tags import Track
 
-FILE = re.compile(r"(mixy|playlisty|fronta|srdce)-([A-Za-z0-9]+)\.json")
+FILE = re.compile(r"(mixy|playlisty|fronta|srdce|nastaveni)-([A-Za-z0-9]+)\.json")
 Ref = namedtuple("Ref", "artist title album sec ref file", defaults=("",))
 PL = namedtuple("PL", "name ts gone songs")         # playlist ve společném tvaru
 QUEUE = 300
@@ -297,7 +297,11 @@ def _fetch(acc, there, kinds):
 def exchange(acc, there):
     """Daily Mixy a playlisty. Vrací (změna na kartě Domů, změna playlistů)."""
     with _lock:
+        from . import shared_settings
         a = _fetch(acc, there, ("mixy", "playlisty", "srdce"))
+        _fetch(acc, there, ("nastaveni",))
+        shared_settings.exchange()
+        _upload(acc, "nastaveni")
         f = merge_favs()
         if f:
             library.mark_favs()

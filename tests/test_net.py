@@ -358,6 +358,109 @@ def test_share():
     store.put("q_ts", 0)
 
 
+def test_shared_settings():
+    """Společné nastavení s mobilem, záloha nastavení počítače a obnova po čisté instalaci."""
+    import json
+    from audioforge_app import history, shared_settings as ss, share
+    H = lambda *l: [{"id": x.strip("-"), "on": x[0] != "-"} for x in l]         # noqa: E731
+    assert ss.keep(H("daily", "offline", "genre:rock", "best"), H("best", "daily")) == H("best", "daily", "offline")
+    D = ss.defaults()
+    base = {**D, "home": []}
+    assert ss.merge(base, {}, [], 10, D) == ({}, {})                                        # výchozí hodnoty se neposílají
+    st, take = ss.merge({**base, "view": "big"}, {}, [{"view": (5, "small")}], 10, D)       # poprvé platí, co už je v cloudu
+    assert take == {"view": "small"} and st == {"view": (5, "small")}
+    st, take = ss.merge({**base, "view": "list"}, st, [{"view": (5, "small")}], 10, D)      # vlastní změna je novější
+    assert not take and st["view"] == (10, "list")
+    st, take = ss.merge({**base, "view": "list"}, st, [{"view": (20, "grid")}, {"view": (15, "big")}], 30, D)
+    assert take == {"view": "grid"}
+    assert ss.merge({**base, "view": "big"}, {"view": (99, "list")}, [], 10, D)[0]["view"] == (100, "big")      # hodiny pozadu
+    r = "radio:http://a"
+    st, _t = ss.merge({**base, r: {"name": "A"}}, {}, [], 10, D)
+    assert ss.merge(base, st, [], 20, D)[0][r] == (20, None) and ss.merge({**base, r: {"name": "B"}}, st, [], 20, D)[0] == st
+    assert ss.parse({"shared": {"view": [1, "obří"], "tags": [1, True], "go_on": [2, False], "home": [1, [5]], "radio:file:///x": [1, {"name": "x"}], "cizi": [1, 2], "x": 3}}) == {"go_on": (2, False)}
+
+    # celé kolo přes server
+    root = os.path.join(TMP, "dav5")
+    tp = os.path.join(root, "AudioForge")
+    os.makedirs(tp)
+    port, _seen = make_dav(root)
+    keep = json.loads(json.dumps(store.cfg()))
+    old_id, music = history.device(), os.path.join(TMP, "moje hudba")
+    os.makedirs(music, exist_ok=True)
+
+    def phone(ts, **shared):
+        with open(os.path.join(tp, "nastaveni-telefon1.json"), "w", encoding="utf-8") as f:
+            json.dump({"v": 1, "device": "Telefon", "type": "android", "ts": ts, "shared": shared, "backup": {"theme": "neon"}}, f)
+
+    def mine():
+        with open(os.path.join(tp, f"nastaveni-{history.device()}.json"), encoding="utf-8") as f:
+            return json.load(f)
+    try:
+        for k in ("home", "home_view", "lib_tag", "go_on", "lyrics_net", "radio_fav", "set_synced", "roots_back", "cloud_library", "library"):
+            store.put(k, json.loads(json.dumps(store.DEFAULTS[k])))
+        acc = webdav.add_account("x", f"http://127.0.0.1:{port}/dav", "u", "h€slo")
+        history.reset()
+        store.put("library", [music, os.path.join(TMP, "neni")])
+        store.put("cloud_library", [{"acc": acc["id"], "path": "/Hudba"}])
+        store.put("theme", "amber")
+        store.put("home_from", "local")
+        store.put("eq_bands", [1.0] * 10)
+        store.put("home", H("daily", "-best", "genre:rock"))
+        station = {"id": "1", "name": "Moje", "url": "http://m/", "bitrate": 128, "home": "http://w"}
+        store.put("radio_fav", [station])
+        phone(7, home=[7, H("saved", "-offline", "daily")], view=[7, "small"], **{"radio:http://t/": [7, {"name": "Z mobilu", "url": "http://t/", "bitrate": 64}]})
+        ss.changed.clear()
+        history.sync()
+        assert store.get("home") == H("saved", "-offline", "daily", "-best") and store.get("home_view") == "small", store.get("home")
+        assert [s["name"] for s in store.get("radio_fav")] == ["Moje", "Z mobilu"] and ss.changed == {"home", "view", "radio"}
+        assert store.get("theme") == "amber"                    # vzhled mobilu se nepřebírá
+        o = mine()
+        assert o["shared"]["home"][1] == store.get("home") and o["shared"]["home"][0] > 7 and o["shared"]["view"] == [7, "small"]
+        assert o["backup"]["roots"] == [["dav:127.0.0.1/dav", "/Hudba"]] and "h€slo" not in json.dumps(o, ensure_ascii=False) and acc["id"] not in json.dumps(o)
+        assert not {"clouds", "lastfm", "device", "hist_id"} & set(o["backup"]) and "app" not in o["backup"]["acoustid"]
+        n = os.path.getmtime(os.path.join(tp, f"nastaveni-{old_id}.json"))
+        ss.changed.clear()
+        history.sync()
+        assert not ss.changed and os.path.getmtime(os.path.join(tp, f"nastaveni-{old_id}.json")) == n       # beze změny klid
+        store.put("home_view", "list")
+        store.put("radio_fav", store.get("radio_fav")[1:])
+        ss.note()
+        at = share.now_ms()
+        phone(8, view=[8, "big"])
+        history.sync()
+        assert mine()["shared"]["view"][1] == "list" and mine()["shared"]["view"][0] <= at and mine()["shared"]["radio:http://m/"][1] is None
+        assert [d[:2] for d in ss.devices()] == [("Telefon", "android")]
+
+        # čistá instalace: jiné zařízení, nic v knihovně
+        store._cfg = json.loads(json.dumps(store.DEFAULTS))
+        store._cfg["clouds"] = []
+        history.reset()
+        for d in (history.folder(), share.folder()):
+            for f in os.listdir(d):
+                os.remove(os.path.join(d, f))
+        assert ss.untouched() and history.device() != old_id
+        acc = webdav.add_account("x", f"http://127.0.0.1:{port}/dav", "u", "h€slo")
+        ss.restored = False
+        history.sync()
+        assert ss.restored and "backup" in ss.changed
+        assert store.get("theme") == "amber" and store.get("home_from") == "local" and store.get("eq_bands") == [1.0] * 10
+        assert store.get("library") == [music] and store.get("cloud_library") == [{"acc": acc["id"], "path": "/Hudba"}] and not store.get("roots_back")
+        assert store.get("home") == H("saved", "-offline", "daily", "-best") and store.get("home_view") == "list"
+        assert [s["name"] for s in store.get("radio_fav")] == ["Z mobilu"]
+        ss.changed.clear()
+        store.put("theme", "dark")
+        history.sync()
+        assert store.get("theme") == "dark" and not ss.changed                      # podruhé se nic nevnucuje
+        webdav.remove_account(acc["id"])
+        history.sync()
+    finally:
+        store._cfg = keep
+        store._cfg["clouds"] = []
+        store.save()
+        history.reset()
+        ss.changed.clear()
+
+
 def test_cloud_library():
     """Složka z cloudu v knihovně: značky z místní kopie i ze sítě, duplicity, přednost, výpadek a odebrání."""
     import shutil

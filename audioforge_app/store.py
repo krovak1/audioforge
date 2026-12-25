@@ -16,7 +16,7 @@ DEFAULTS = {
     "radio_fav": [], "radio_logos": True, "radio_filter": {}, "record_dir": "",
     "lastfm": {"key": "", "secret": "", "session": "", "user": "", "scrobble": True, "radio": False},
     "acoustid": {"app": "", "user": "", "auto": False, "cover": True},
-    "flow": False, "hist_id": "", "hist_acc": "", "hist_used": "", "share_up": {}, "q_ts": 0, "hist_dirty": [], "cloud_library": [], "cloud_scan": 0, "lib_src": "all", "go_on": True, "sc_dir": {}, "lib_tag": 0, "home_from": "local_first", "best_seen": "", "home": [], "home_view": "grid", "lyrics_net": True, "lyrics_size": 100,
+    "flow": False, "hist_id": "", "hist_acc": "", "hist_used": "", "share_up": {}, "q_ts": 0, "hist_dirty": [], "cloud_library": [], "cloud_scan": 0, "lib_src": "all", "go_on": True, "sc_dir": {}, "lib_tag": 0, "home_from": "local_first", "best_seen": "", "home": [], "home_view": "grid", "set_synced": False, "roots_back": [], "lyrics_net": True, "lyrics_size": 100,
     "clouds": [], "dj": {"style": "auto", "beats": 16, "limit": 8, "play": 0, "smart": False, "phones": "", "sharp": True}, "last_index": -1, "last_pos": 0.0,
 }
 _cfg = None
@@ -111,6 +111,12 @@ def put(key, value, save_now=True):
         cfg()[key] = value
         if save_now:
             save()
+    if save_now and watch and key in SHARED:
+        watch()
+
+
+SHARED = ("home", "home_view", "lib_tag", "go_on", "lyrics_net", "radio_fav")      # společné s mobilem, viz shared_settings.py
+watch = None            # zavolá se po změně společného nastavení uživatelem
 
 
 def save():
