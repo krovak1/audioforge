@@ -478,6 +478,8 @@ class Player(QObject):
         self.live, self.info, self.cover, self.is_loved = ("", ""), {}, None, share.is_fav(t)
         self.changed.emit()
         self._load_cover(t)
+        if t.kind in ("file", "dav"):
+            workers.run(lambda: share.note_heard(t), pool="serial")
         self._begin_scrobble()
         if t.kind == "radio" and t.genre.startswith("rb:"):
             workers.run(lambda: radio.click(t.genre[3:]))

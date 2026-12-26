@@ -1,5 +1,10 @@
 # Změny
 
+## 1.8.1 – 26. 12. 2026
+
+- **Složka v cloudu:** společné soubory jsou nově v Databáze/audioforge, ne v kořenu cloudu. Aplikace je sama přesune a prázdnou složku AudioForge smaže; na OneDrivu zůstává Aplikace/AudioForge.
+- **Proud se neopakuje:** co hrálo za posledních 14 dní, se vrátí, až když se vystřídá půlka stylu. Počítá se i to, co jste přeskočili nebo poslouchali na druhém zařízení, a remaster nebo jiná kopie platí za stejnou skladbu. Víc skladeb, které ještě nehrály.
+
 ## 1.8.0 – 25. 12. 2026
 
 - **Společné nastavení s mobilem:** pořadí a výběr řad na Domů, velikost obrázků, filtr ID3 tagů, hraní po konci playlistu, hledání textů a oblíbená rádia jsou stejné v počítači i v mobilu. Změna na jednom zařízení se sama ukáže na druhém, vyhrává ta novější.

@@ -877,6 +877,24 @@ def flow_checks(pg, rows):
         return sum(r.artist == "Interpret 0" for s in range(15) for r in home.stream(fav, [], skips, 30, random.Random(s), now))
     assert share({"interpret 0": 6}) * 2 < share({}), (share({"interpret 0": 6}), share({}))
     assert len(home.stream(fav[:3], [], {}, 20, random.Random(1), now)) == 3 and home.stream([], [], {}, 5, random.Random(1), now) == []
+    # co hrálo nedávno (i v mobilu nebo přeskočené), se nevrací, dokud se nevystřídá půlka stylu; remaster je pořád stejná skladba
+    assert [home.core(x) for x in ("Hey (Remastered 2011)", "Hey - Radio Edit", "Hey (feat. Někdo) [Live]", "Hey (Part 2)", "(Live)", "Alive", "Hey feat. X")] == ["hey", "hey", "hey", "hey (part 2)", "(live)", "alive", "hey"]
+    heard, seq = {}, []
+    for i in range(6):
+        l = home.stream(fav, [], {}, 5, random.Random(i), now + i * 3600, heard=heard)
+        heard.update({home.song(r): now + i * 3600 for r in l})
+        seq += [home.song(r) for r in l]
+    assert len(set(seq)) == 30, len(set(seq))
+    from audioforge_app import history, share as sh
+    from audioforge_app.tags import Track
+    phone = os.path.join(sh.folder(), "hrano-telefon1.json")
+    try:
+        store.write_json(phone, {"v": 1, "device": "T", "type": "android", "songs": {"abba|sos": 5e9, "x|y": 7, "z": "?"}})
+        sh.note_heard(Track("/a.mp3", title="S.O.S. (Live)", artist="ABBA"))
+        h = sh.heard()
+        assert h["abba|sos"] == 5e9 and h["x|y"] == 7 and "z" not in h and abs(h["abba|s.o.s."] - time.time()) < 5 and history.device() in sh.own("hrano")
+    finally:
+        os.remove(phone)
     want = {"Eurodance": "dance", "Heavy Metal": "metal", "Pop Rock": "rock", "Hip Hop": "rap", "Therapy": "therapy", "Other": "", "Synthpop": "pop", "(17)": "(17)"}
     assert {g: home.style(g) for g in want} == want
     # dlaždice stojí první v řadě Daily Mix a hraje na jedno klepnutí

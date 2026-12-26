@@ -1,10 +1,9 @@
 """Společné Daily Mixy, playlisty a místo přehrávání mezi počítačem a mobilem. Bez Qt.
 
-Ve složce AudioForge v cloudu má každé zařízení svoje soubory mixy-, playlisty-, fronta-, srdce- a nastaveni-<zařízení>.json, píše jen
+Ve složce Databáze/audioforge v cloudu má každé zařízení svoje soubory mixy-, playlisty-, fronta-, srdce-, nastaveni- a hrano-<zařízení>.json, píše jen
 do nich a cizí jen čte. Stejný formát i pravidla má AudioForge pro Android (Share.kt, Shared.kt).
 Skladba je [interpret, název, album, sekundy, umístění, konec cesty k souboru]; umístění je „pcloud:/cesta“, „onedrive:/cesta“, „dav:server/cesta“ nebo „radio:adresa“.
 """
-import datetime
 import hashlib
 import json
 import os
@@ -20,11 +19,12 @@ from .i18n import tr as _
 from .library import fold
 from .tags import Track
 
-FILE = re.compile(r"(mixy|playlisty|fronta|srdce|nastaveni)-([A-Za-z0-9]+)\.json")
+FILE = re.compile(r"(mixy|playlisty|fronta|srdce|nastaveni|hrano)-([A-Za-z0-9]+)\.json")
 Ref = namedtuple("Ref", "artist title album sec ref file", defaults=("",))
 PL = namedtuple("PL", "name ts gone songs")         # playlist ve společném tvaru
 QUEUE = 300
 _lock = threading.RLock()
+_heard = threading.Lock()
 
 
 def now_ms():
@@ -302,6 +302,8 @@ def exchange(acc, there):
         _fetch(acc, there, ("nastaveni",))
         shared_settings.exchange()
         _upload(acc, "nastaveni")
+        _fetch(acc, there, ("hrano",))
+        _upload(acc, "hrano")
         f = merge_favs()
         if f:
             library.mark_favs()
@@ -397,6 +399,34 @@ def lists(rows):
         store.write_json(f, {**_head(), "lists": {k: _dump(v) for k, v in sorted(st.items())}})
     store.write_json(_path("videne.json"), sh)
     return bool(writes or gone or ren)
+
+
+# --- co kdy hrálo, aby se Proud neopakoval ani mezi zařízeními ---
+def note_heard(t):
+    """Skladba začala hrát (i když ji pak posluchač přeskočí). Pamatuje se měsíc. Volat z pracovního vlákna."""
+    if not t.artist or not t.title:
+        return
+    with _heard:
+        o = store.read_json(_path(own("hrano")), {})
+        now = int(time.time())
+        l = {k: v for k, v in _times(o).items() if v > now - home.MONTH}
+        l[home.song(t)] = now
+        store.write_json(_path(own("hrano")), {"v": 1, "device": platform.node() or "PC", "type": "pc", "songs": dict(sorted(l.items(), key=lambda x: -x[1])[:4000])})
+
+
+def _times(o):
+    d = o.get("songs") if isinstance(o, dict) else None
+    return {k: int(v) for k, v in d.items() if isinstance(v, (int, float))} if isinstance(d, dict) else {}
+
+
+def heard():
+    """{klíč skladby: kdy naposledy hrála} ze všech zařízení."""
+    out = {}
+    for f in os.listdir(folder()):
+        if f.startswith("hrano-") and FILE.fullmatch(f):
+            for k, v in _times(store.read_json(_path(f))).items():
+                out[k] = max(out.get(k, 0), v)
+    return out
 
 
 # --- srdíčka: oblíbené skladby, jen pro AudioForge ---

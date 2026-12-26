@@ -2,6 +2,7 @@
 import datetime
 import os
 import random
+import math
 import re
 import time
 from collections import Counter, defaultdict, namedtuple
@@ -324,41 +325,79 @@ def daily(rows, today=None, now=None, names_=STYLE_NAMES):
 
 
 # --- Proud: hudba podle posluchače, která nekončí ---
-def stream(rows, last, skips, n, rng, now, keep=False):
-    """Dalších n skladeb Proudu za last (konec fronty). Vychází z oblíbených interpretů a stylů, nedávno hrané odloží,
-    přeskakované ubere a každou čtvrtou vybere z těch, které ještě nehrály. Styl drží několik skladeb za sebou;
-    keep: drží ho pořád (pokračování po konci playlistu)."""
+TAIL = re.compile(r"\s*(?:[(\[][^()\[\]]*\b(?:{0})\b[^()\[\]]*[)\]]|\s-\s[^-]*\b(?:{0})\b[^-]*|\s(?:feat|ft)\.?\s.*)$".format(
+    r"remaster\w*|version|verze|edit|mix|remix|live|mono|stereo|feat|ft|bonus|single|album|explicit|original|extended|radio|club|demo|acoustic"))
+
+
+def core(title):
+    """Název bez „(Remastered 2011)“, „- Radio Edit“ a podobně: jiné vydání je pořád stejná skladba."""
+    t = fold(title)
+    while True:
+        k = TAIL.sub("", t).strip()
+        if not k or k == t:
+            return t
+        t = k
+
+
+def song(r):
+    """Klíč skladby společný pro všechny kopie i zařízení; stejný dělá Home.song v mobilu."""
+    return lead(r) + "|" + core(r.title)
+
+
+MONTH = 30 * 86400
+
+
+def stream(rows, last, skips, n, rng, now, keep=False, heard=None):
+    """Dalších n skladeb Proudu za last (konec fronty). Vychází z oblíbených interpretů a stylů, přeskakované ubere a každou třetí
+    vybere z těch, které ještě nehrály. Co hrálo za posledních čtrnáct dní (heard: {klíč skladby: čas}, ze všech zařízení), se nevrátí, dokud se
+    nevystřídá půlka jeho stylu. Styl drží několik skladeb za sebou; keep: drží ho pořád (pokračování po konci playlistu)."""
     pool = told(rows)
     st = styles(pool)
-    who, liked = Counter(), Counter()
+    key = {r.path: song(r) for r in pool}
+    who, liked, when = Counter(), Counter(), dict(heard or {})
     for r in pool:
         n0 = min(r.plays or 0, 30) + (10 if r.fav else 0)      # srdíčko platí jako deset poslechů interpreta i stylu
         if n0:
             who[lead(r)] += n0
             liked[st[r.path]] += n0
+        if r.last and r.last > when.get(key[r.path], 0):
+            when[key[r.path]] = r.last
+    group, acts = defaultdict(set), defaultdict(set)
+    for r in pool:
+        group[st[r.path]].add(key[r.path])
+        acts[st[r.path]].add(lead(r))
+    rested = set()          # odpočívají: naposledy hrané skladby, nejvýš půlka každého stylu
+    for g in group.values():
+        rested.update(sorted((k for k in g if when.get(k, 0) > now - MONTH / 2), key=lambda k: -when[k])[:len(g) // 2])
+    today = Counter(k.split("|", 1)[0] for k, t in when.items() if t > now - 86400)
 
     def weight(r):
-        a, age = lead(r), now - (r.last or 0)
-        w = 1 + 2.4 * who[a] ** .5 + (.5 * liked[st[r.path]] ** .5 if st[r.path] else 0) + .3 * min(r.plays or 0, 20) + (4 if r.fav else 0)
-        rest = 1 if not r.last else .01 if age < 14400 else .15 if age < 86400 else .5 if age < 7 * 86400 else 1.2
-        return w * rest * .5 ** min(skips.get(a, 0), 6)
+        a, k = lead(r), key[r.path]
+        w = 1 + min(16, 2.4 * who[a] ** .5) + (.5 * liked[st[r.path]] ** .5 if st[r.path] else 0) + .3 * min(r.plays or 0, 20) + (4 if r.fav else 0)
+        age = now - when.get(k, 0)
+        rest = 1e-4 if k in rested else .01 if age < 14400 else .1 if age < 86400 else .5 if age < 7 * 86400 else .7 if age < MONTH else 1
+        return w * rest * .75 ** min(today[a], 8) * .5 ** min(skips.get(a, 0), 6)
+
+    def luck(w):            # vážené losování: vyhrává největší; logaritmus se nezaokrouhlí na nulu ani u malých vah
+        return math.log(1 - rng.random()) / w
     used = {r.path for r in last}
-    had = {(lead(r), fold(r.title)) for r in last}
-    base = [(r, weight(r)) for r in pool if r.path not in used and (lead(r), fold(r.title)) not in had]
+    had = {song(r) for r in last}
+    base = [(r, weight(r)) for r in pool if r.path not in used and key[r.path] not in had]
     if len(base) > 2000:        # velká knihovna: stačí losovat z předvýběru
-        base.sort(key=lambda x: rng.random() ** (1 / x[1]), reverse=True)
-        base = base[:1600] + rng.sample([x for x in base[1600:] if not x[0].plays] or base[1600:], 200)
+        base.sort(key=lambda x: luck(x[1]), reverse=True)
+        base = base[:1600] + rng.sample([x for x in base[1600:] if key[x[0].path] not in when] or base[1600:], 200)
     base = [(r, w, lead(r), fold(r.album), st[r.path], int(r.year) if (r.year or "").isdigit() else 0) for r, w in base]
     by = {r.path: r for r in pool}
-    out = [by.get(r.path, r) for r in last[-8:]]
+    out = [by.get(r.path, r) for r in last[-20:]]
     skip = len(out)
     for i in range(n):
-        near = {lead(r) for r in out[-4:]}
         disc = {fold(r.album) for r in out[-8:]} - {""}
         # skladba mimo výběr (jiná kopie, bez značek) má styl aspoň podle žánru
         ref = out[skip - 1 if keep and skip else -1] if out else None        # keep: pořád podle konce původní fronty
         cur = (st.get(ref.path) or style(ref.genre)) if ref is not None else ""
         year = int(out[-1].year) if out and (out[-1].year or "").isdigit() else 0
+        near = {lead(r) for r in out[-4:]}
+        far = {lead(r) for r in out[-min(8, max(4, len(acts[cur]) // 3)):]}       # kde je interpretů dost, vrací se až po osmi
         run = 0
         for r in reversed(out):
             if keep or not cur or st.get(r.path) != cur:
@@ -366,29 +405,29 @@ def stream(rows, last, skips, n, rng, now, keep=False):
             run += 1
 
         def draw(ok):
-            best, top = None, -1.0
+            best, top = None, -math.inf
             for x in base:
                 r, w, a, al, s, y = x
-                if r.path in used or not ok(x) or (a, fold(r.title)) in had:
+                if r.path in used or not ok(x) or key[r.path] in had:
                     continue
                 if cur:
                     w *= (.02 if s == cur else 1) if run >= 6 else 1 if s == cur else .0005 if keep else .02
                 if year and y and abs(year - y) > 10:
                     w *= .5
-                v = rng.random() ** (1 / w)
-                if v > top:
+                v = luck(w)
+                if best is None or v > top:
                     best, top = r, v
             return best
 
         def other(x):
-            return x[2] not in near and x[3] not in disc
-        r = draw(lambda x: not x[0].plays and other(x) and (not cur or x[4] == cur)) if (skip + i) % 4 == 3 else None
-        r = r or draw(other) or draw(lambda x: not out or x[2] != lead(out[-1])) or draw(lambda x: True)
+            return x[2] not in far and x[3] not in disc
+        r = draw(lambda x: not x[0].plays and key[x[0].path] not in when and other(x) and (not cur or x[4] == cur)) if (skip + i) % 3 == 2 else None
+        r = r or draw(other) or draw(lambda x: x[2] not in near and x[3] not in disc) or draw(lambda x: not out or x[2] != lead(out[-1])) or draw(lambda x: True)
         if r is None:
             break
         out.append(r)
         used.add(r.path)
-        had.add((lead(r), fold(r.title)))
+        had.add(key[r.path])
     return out[skip:]
 
 
@@ -412,7 +451,8 @@ def skipped(t, by):
 
 def flow(last, n):
     """Další skladby pro přehrávač; volat z pracovního vlákna."""
-    return tracks(stream(source(chosen()), last, skips(), n, random.Random(), time.time()))
+    from . import share
+    return tracks(stream(source(chosen()), last, skips(), n, random.Random(), time.time(), heard=share.heard()))
 
 
 def next_mix(last, mixes):
@@ -434,7 +474,8 @@ def follow(last):
     if i is not None:
         had = set(paths)
         return ms[i]["title"], tracks([r for r in ms[i]["rows"] if r.path not in had])
-    return "", tracks(stream(pool, last, skips(), 15, random.Random(), time.time(), True))
+    from . import share
+    return "", tracks(stream(pool, last, skips(), 15, random.Random(), time.time(), True, share.heard()))
 
 
 def saved(rows, folder):

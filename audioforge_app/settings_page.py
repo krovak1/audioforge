@@ -104,7 +104,7 @@ class SettingsPage(Page):
         self.sc_btn = button(_("Změnit složku"), "folder", lambda: self.app.pages["sc"].choose(self.sc_btn))
         b.addLayout(Flow(self.sc_btn, None, stretch=False))
         b = box(_("Synchronizace mezi počítačem a mobilem"))
-        b.addWidget(label(_("Ve složce AudioForge ve vašem cloudu jsou společné playlisty, oblíbené, Daily Mixy, historie poslechu pro Best of a místo, kde jste skončili. "
+        b.addWidget(label(_("Ve složce Databáze/audioforge ve vašem cloudu (na OneDrivu Aplikace/AudioForge) jsou společné playlisty, oblíbené, Daily Mixy, historie poslechu pro Best of a místo, kde jste skončili. "
                             "Společné je i nastavení: řady a velikost obrázků na kartě Domů, filtr ID3 tagů, hraní po konci playlistu, hledání textů a oblíbená rádia. "
                             "Ostatní nastavení se tam zálohuje zvlášť pro počítač a zvlášť pro mobil. Hesla ani přihlášení se nikam neukládají."), "Muted", True))
         self.hist = QComboBox()

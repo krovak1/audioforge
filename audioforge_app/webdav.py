@@ -9,6 +9,7 @@ import http.server
 import io
 import os
 import posixpath
+import re
 import secrets
 import threading
 import urllib.error
@@ -364,14 +365,49 @@ def history_list(acc):
     def go(od):
         if acc.get("type") == "onedrive":
             return od.app_list(acc)
-        try:
-            _req(acc, f"/{DIR}/", "MKCOL").close()
-        except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                raise
-            e.close()           # 405: složka už existuje
-        return [(n, size) for n, _p, isdir, size in listdir(acc, "/" + DIR) if not isdir]
+        parts = DIR.split("/")
+        for i in range(len(parts)):
+            try:
+                _req(acc, "/" + "/".join(parts[:i + 1]) + "/", "MKCOL").close()
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    raise
+                e.close()           # 405: složka už existuje
+        there = listing(acc, "/" + DIR)
+        if _move_old(acc, there):
+            there = listing(acc, "/" + DIR)
+        return [(n, size) for n, _p, isdir, size, _t in there if not isdir]
     return _history(acc, go)
+
+
+OURS = re.compile(r"(historie|mixy|playlisty|fronta|srdce|nastaveni|hrano)-[A-Za-z0-9]+(-\d{4})?\.json")
+
+
+def _move_old(acc, there):
+    """Do verze 1.8.0 byly soubory ve složce AudioForge přímo v kořenu cloudu. Přesune je a prázdnou složku smaže; cizích souborů se nedotkne.
+    Kontroluje se pokaždé, starší verze na jiném zařízení tam totiž píše dál."""
+    from .history import DIR, OLD_DIR
+    try:
+        old = listing(acc, "/" + OLD_DIR)
+    except DavError:
+        return False            # stará složka není
+    have, moved, left = {n: t for n, _p, _d, _s, t in there}, False, False
+    try:
+        for n, _p, isdir, size, t in old:
+            if isdir or not OURS.fullmatch(n) or size > 20_000_000:
+                left = True
+                continue
+            if n not in have or t > have[n]:
+                with _req(acc, f"/{OLD_DIR}/{n}") as r:
+                    b = r.read(20_000_001)
+                _req(acc, f"/{DIR}/{n}", "PUT", {"Content-Type": "application/json"}, b).close()
+                moved = True
+            _req(acc, f"/{OLD_DIR}/{n}", "DELETE").close()
+        if not left and not listing(acc, "/" + OLD_DIR):
+            _req(acc, f"/{OLD_DIR}/", "DELETE").close()
+    except (OSError, DavError):
+        pass                    # zbytek příště, synchronizaci to nezdrží
+    return moved
 
 
 def history_put(acc, name, data):

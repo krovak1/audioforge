@@ -17,7 +17,8 @@ from collections import Counter, defaultdict, namedtuple
 from . import home, store
 from .library import fold
 
-DIR = "AudioForge"
+DIR = "Databáze/audioforge"      # v cloudu; na OneDrivu má aplikace svou složku Aplikace/AudioForge
+OLD_DIR = "AudioForge"           # do verze 1.8.0
 NAME = re.compile(r"historie-([A-Za-z0-9]+)-(\d{4})\.json")
 MIN = 5
 MONTHS = ["leden", "únor", "březen", "duben", "květen", "červen", "červenec", "srpen", "září", "říjen", "listopad", "prosinec"]

@@ -1,6 +1,7 @@
 """Rádio, nahrávání a WebDAV proti místním serverům."""
 from common import TMP, tone, run
 import base64
+import email.utils
 import glob
 import http.server
 import os
@@ -97,11 +98,16 @@ def make_dav(root, user="u", pw="h€slo", prefix="/dav"):
                 return
             rel = urllib.parse.unquote(self.path).rstrip("/")
             x = '<?xml version="1.0"?><D:multistatus xmlns:D="DAV:">'
+            if not os.path.isdir(p):
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
             for n in [""] + sorted(os.listdir(p)):
                 q = os.path.join(p, n)
                 x += (f'<D:response><D:href>{urllib.parse.quote(rel + "/" + n)}</D:href><D:propstat><D:prop>'
                       + ("<D:resourcetype><D:collection/></D:resourcetype>" if os.path.isdir(q) else
-                         f"<D:resourcetype/><D:getcontentlength>{os.path.getsize(q)}</D:getcontentlength>")
+                         f"<D:resourcetype/><D:getcontentlength>{os.path.getsize(q)}</D:getcontentlength>"
+                         f"<D:getlastmodified>{email.utils.formatdate(os.path.getmtime(q), usegmt=True)}</D:getlastmodified>")
                       + "</D:prop></D:propstat></D:response>")
             b = (x + "</D:multistatus>").encode()
             self.send_response(207)
@@ -115,6 +121,14 @@ def make_dav(root, user="u", pw="h€slo", prefix="/dav"):
                 return
             self.send_response(405 if os.path.isdir(p) else 201)
             os.makedirs(p, exist_ok=True)
+            self.end_headers()
+
+        def do_DELETE(self):
+            p = self.file()
+            if p is None:
+                return
+            os.rmdir(p) if os.path.isdir(p) else os.remove(p)       # neprázdnou složku smazat nejde, to by byla chyba aplikace
+            self.send_response(204)
             self.end_headers()
 
         def do_PUT(self):
@@ -212,19 +226,19 @@ def test_history():
     assert history.target()["id"] == "o"
     store.get("clouds").pop()
     phone = f"historie-telefon1-{y}.json"
-    os.makedirs(os.path.join(root, "AudioForge"))
-    with open(os.path.join(root, "AudioForge", phone), "w", encoding="utf-8") as f:
+    os.makedirs(os.path.join(root, "Databáze", "audioforge"))
+    with open(os.path.join(root, "Databáze", "audioforge", phone), "w", encoding="utf-8") as f:
         json.dump({"v": 1, "device": "Telefon", "months": {m: [["JÁ feat. Host", "pi", "", 4, 700], ["Ona", "Dva", "", 2, 300]]}}, f)
-    with open(os.path.join(root, "AudioForge", f"historie-rozbite1-{int(y) - 3}.json"), "w") as f:
+    with open(os.path.join(root, "Databáze", "audioforge", f"historie-rozbite1-{int(y) - 3}.json"), "w") as f:
         f.write('{"months": {"2020-01": 5}}')
     assert history.sync() == (True, 2) and history.sync() == (False, 2)                 # poškozený cizí soubor ostatní nezdrží
-    mine = [f for f in os.listdir(os.path.join(root, "AudioForge")) if f.startswith("historie-") and history.device() in f]
+    mine = [f for f in os.listdir(os.path.join(root, "Databáze", "audioforge")) if f.startswith("historie-") and history.device() in f]
     assert mine == [f"historie-{history.device()}-{y}.json"] and not store.get("hist_dirty")
     got = {s.title.lower(): (s.n, s.sec) for s in history.merge(history.data()[m])}
     assert got == {"pi": (5, 900), "dva": (2, 300)}, got
-    n = os.path.getmtime(os.path.join(root, "AudioForge", mine[0]))
+    n = os.path.getmtime(os.path.join(root, "Databáze", "audioforge", mine[0]))
     history.sync()
-    assert os.path.getmtime(os.path.join(root, "AudioForge", mine[0])) == n             # beze změny se nic nenahrává
+    assert os.path.getmtime(os.path.join(root, "Databáze", "audioforge", mine[0])) == n             # beze změny se nic nenahrává
     store.put("hist_acc", history.OFF)
     assert history.sync() == (True, 1) and len(history.data()[m]) == 1 and history.sync() == (False, 1)      # vypnutím zmizí cizí data
     store.put("hist_acc", "")
@@ -284,7 +298,7 @@ def test_share():
     db.commit()
     db.close()
     rows = [r for r in home.load() if r.path.startswith(S)]
-    tp = os.path.join(root, "AudioForge")
+    tp = os.path.join(root, "Databáze", "audioforge")
     os.makedirs(tp)
     today = datetime.date.today().isoformat()
     sg = lambda ns: [[f"KAPELA {n // 2}", f"píseň - {n}", "", 200, "pcloud:/x"] for n in ns]           # noqa: E731
@@ -358,6 +372,38 @@ def test_share():
     store.put("q_ts", 0)
 
 
+def test_old_folder():
+    """Soubory ze složky AudioForge v kořenu se přesunou do Databáze/audioforge; cizí zůstanou a novější se nepřepíše."""
+    root = os.path.join(TMP, "dav6")
+    old, new = os.path.join(root, "AudioForge"), os.path.join(root, "Databáze", "audioforge")
+    os.makedirs(old)
+    port, _seen = make_dav(root)
+    acc = webdav.add_account("x", f"http://127.0.0.1:{port}/dav", "u", "h€slo")
+
+    def put(d, n, text, age=0):
+        with open(os.path.join(d, n), "w", encoding="utf-8") as f:
+            f.write(text)
+        os.utime(os.path.join(d, n), (time.time() - age,) * 2)
+
+    def get(n):
+        with open(os.path.join(new, n), encoding="utf-8") as f:
+            return f.read()
+    try:
+        put(old, "historie-telefon1-2026.json", "{1}", 50)
+        put(old, "srdce-telefon1.json", "{2}", 50)
+        put(old, "poznámky.txt", "moje")
+        assert sorted(n for n, _s in webdav.history_list(acc)) == ["historie-telefon1-2026.json", "srdce-telefon1.json"]
+        assert get("srdce-telefon1.json") == "{2}" and os.listdir(old) == ["poznámky.txt"]           # cizí soubor zůstal, i se složkou
+        os.remove(os.path.join(old, "poznámky.txt"))
+        put(old, "srdce-telefon1.json", "{stará}", 500)             # v nové složce je novější
+        put(old, "historie-telefon1-2026.json", "{čerstvá}", -100)  # starší verze v mobilu píše dál do staré
+        webdav.history_list(acc)
+        assert get("srdce-telefon1.json") == "{2}" and get("historie-telefon1-2026.json") == "{čerstvá}" and not os.path.exists(old)
+        assert len(webdav.history_list(acc)) == 2 and sorted(os.listdir(root)) == ["Databáze"]
+    finally:
+        webdav.remove_account(acc["id"])
+
+
 def test_shared_settings():
     """Společné nastavení s mobilem, záloha nastavení počítače a obnova po čisté instalaci."""
     import json
@@ -381,7 +427,7 @@ def test_shared_settings():
 
     # celé kolo přes server
     root = os.path.join(TMP, "dav5")
-    tp = os.path.join(root, "AudioForge")
+    tp = os.path.join(root, "Databáze", "audioforge")
     os.makedirs(tp)
     port, _seen = make_dav(root)
     keep = json.loads(json.dumps(store.cfg()))
