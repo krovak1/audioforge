@@ -77,8 +77,17 @@ def _onedrive(acc, path, method, headers, timeout):
 _pw = {}
 
 
+def unlock(path):
+    """Počká, až bude k cestě dav://účet/… po ruce heslo (klíčenka může být zamčená). Volat z pracovního vlákna."""
+    from . import onedrive
+    cid = path.split("/")[2]
+    acc = next((c for c in store.get("clouds") if c["id"] == cid), None)
+    if acc:
+        onedrive.token(cid) if acc.get("type") == "onedrive" else _password(cid)
+
+
 def _password(cid):
-    if cid not in _pw:
+    if not _pw.get(cid):            # prázdné si nepamatovat, klíčenka se mohla mezitím odemknout
         _pw[cid] = store.get_secret("dav-" + cid)
     return _pw[cid]
 

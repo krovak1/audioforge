@@ -1,8 +1,11 @@
 """Nastavení (JSON), složky aplikace a hesla. Bez Qt."""
+import importlib.util
 import json
 import os
+import subprocess
 import sys
 import threading
+import time
 
 WIN = os.name == "nt"
 
@@ -131,35 +134,84 @@ def _secrets_file():
     return os.path.join(conf_dir(), "secrets.json")
 
 
-def set_secret(name, value):
+# Na Linuxu se s klíčenkou mluví v odděleném procesu. Knihovna D-Bus, kterou používá, se jinak zapojí do hlavní smyčky okna, a když si o heslo
+# řeklo víc vláken a KWallet byla po přihlášení ještě zamčená, okno zamrzlo a program spadl.
+_HELPER = r"""
+import json, sys, time
+q = json.load(sys.stdin)
+sys.argv[0] = q["app"]                  # KWallet si podle toho pamatuje povolení
+import keyring
+end = time.monotonic() + 170            # uživatel může klíčenku teprve odemykat; D-Bus čeká jen 25 s
+while True:
     try:
+        r = getattr(keyring, q["fn"])(*q["args"])
+        break
+    except Exception as e:
+        if "NoReply" not in str(e) or time.monotonic() > end:
+            raise
+print(json.dumps({"r": r}))
+"""
+_key_lock = threading.Lock()        # dotazy jdou po jednom, klíčenka se tak na odemčení zeptá jednou
+_known = {}                         # hesla už přečtená z klíčenky
+_refused = [None]                   # kdy ji uživatel naposledy odmítl odemknout
+
+
+def _keyring(fn, *args):
+    if WIN or getattr(sys, "frozen", False):
         import keyring
-        keyring.set_password("audioforge", name, value)
-        return "keyring"
-    except Exception:  # noqa: BLE001 – klíčenka není nainstalovaná nebo ji uživatel odmítl
-        d = read_json(_secrets_file(), {}) or {}
-        d[name] = value
-        write_json(_secrets_file(), d, private=True)
-        return "file"
+        return getattr(keyring, fn)("audioforge", *args)
+    if "keyring" in sys.modules and sys.modules["keyring"] is None or importlib.util.find_spec("keyring") is None:
+        raise ImportError("keyring")
+    r = subprocess.run([sys.executable, "-c", _HELPER], input=json.dumps({"app": sys.argv[0], "fn": fn, "args": ["audioforge", *args]}),
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=200)
+    if r.returncode:
+        raise OSError("keyring")
+    return json.loads(r.stdout)["r"]
+
+
+def set_secret(name, value):
+    with _key_lock:
+        try:
+            _keyring("set_password", name, value)
+            _known[name] = value
+            _refused[0] = None
+            return "keyring"
+        except Exception:  # noqa: BLE001 – klíčenka není nainstalovaná nebo ji uživatel odmítl
+            d = read_json(_secrets_file(), {}) or {}
+            d[name] = value
+            write_json(_secrets_file(), d, private=True)
+            return "file"
 
 
 def get_secret(name):
-    d = read_json(_secrets_file(), {}) or {}
-    if name in d:
-        return d[name]
-    try:
-        import keyring
-        return keyring.get_password("audioforge", name) or ""
-    except Exception:  # noqa: BLE001
-        return ""
+    """Heslo, nebo prázdný text. Může čekat na odemčení klíčenky, volat jen z pracovního vlákna."""
+    with _key_lock:
+        d = read_json(_secrets_file(), {}) or {}
+        if name in d:
+            return d[name]
+        if name in _known:
+            return _known[name]
+        if _refused[0] is not None and time.monotonic() - _refused[0] < 600:
+            return ""               # po odmítnutí se neptat pořád dokola
+        try:
+            _known[name] = _keyring("get_password", name) or ""
+            return _known[name]
+        except Exception:  # noqa: BLE001
+            _refused[0] = time.monotonic()
+            return ""
 
 
 def del_secret(name):
-    d = read_json(_secrets_file(), {}) or {}
-    if d.pop(name, None) is not None:
-        write_json(_secrets_file(), d, private=True)
-    try:
-        import keyring
-        keyring.delete_password("audioforge", name)
-    except Exception:  # noqa: BLE001
-        pass
+    def job():
+        with _key_lock:
+            _known.pop(name, None)
+            d = read_json(_secrets_file(), {}) or {}
+            if d.pop(name, None) is not None:
+                write_json(_secrets_file(), d, private=True)
+            try:
+                _keyring("delete_password", name)
+            except Exception:  # noqa: BLE001
+                pass
+    t = threading.Thread(target=job, daemon=True)
+    t.start()
+    t.join(2)           # účet se odebírá z okna, zamčená klíčenka ho nesmí zdržet

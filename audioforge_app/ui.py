@@ -10,7 +10,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
                              QMessageBox, QPushButton, QStackedWidget, QStyleFactory, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from . import i18n, library, lastfm, player, playlistio, saved_lists, share, skins, soundcloud, store, tags, theme, workers
+from . import i18n, library, lastfm, player, playlistio, saved_lists, share, skins, soundcloud, store, tags, theme, webdav, workers
 from .classic import ClassicWindow
 from .config import APP_NAME, CHANNEL, VERSION
 from .dialogs import IdentifyDialog, JumpDialog, TagDialog
@@ -880,7 +880,16 @@ def main(mode, paths, selftest=False):
             if store.get("resume") and w.pl.current and w.pl.state == "stopped" and store.get("last_pos") > 0:
                 w.pl.play(w.pl.current, max(0.0, store.get("last_pos") - 1))
                 w.pl.engine.pause(True)
-        w.pl.pull_queue(resume, 4000)       # nejdřív se podívat, jestli se mezitím nehrálo v mobilu
+
+        def unlocked():
+            t = w.pl.current
+            if t and t.kind == "dav":       # dokud je klíčenka zamčená, přehrávač by se serveru nedočkal
+                if store.get("resume") and w.pl.state == "stopped" and not w.pl.resume_at:
+                    w.pl.resume_at = store.get("last_pos")      # aby místo mezitím nepřepsalo průběžné ukládání
+                workers.run(lambda: webdav.unlock(t.path), lambda _r: w.pl.current is t and resume(), lambda _e: None)
+            else:
+                resume()
+        w.pl.pull_queue(unlocked, 4000)       # nejdřív se podívat, jestli se mezitím nehrálo v mobilu
         app.applicationStateChanged.connect(lambda s: s == Qt.ApplicationState.ApplicationActive and w.pl.pull_queue())
     if not selftest:
         return app.exec()

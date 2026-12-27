@@ -1,5 +1,11 @@
 # Změny
 
+## 1.8.2 – 27. 12. 2026
+
+- **Oprava pádu při prvním spuštění po přihlášení (KDE):** když byla klíčenka KWallet ještě zamčená a o heslo ke cloudu si řeklo víc částí programu najednou, okno zamrzlo a program spadl. Klíčenka se teď otevírá v odděleném procesu, na odemčení se zeptá jednou a okno mezitím normálně běží.
+- Hesla ke cloudu se po pozdním odemčení klíčenky načtou bez nového spuštění.
+- Případné pády a chyby se zapisují do souboru pady.log ve složce s daty (na Linuxu ~/.local/share/audioforge).
+
 ## 1.8.1 – 26. 12. 2026
 
 - **Složka v cloudu:** společné soubory jsou nově v Databáze/audioforge, ne v kořenu cloudu. Aplikace je sama přesune a prázdnou složku AudioForge smaže; na OneDrivu zůstává Aplikace/AudioForge.

@@ -15,6 +15,30 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from audioforge_app.config import VERSION  # noqa: E402
 
 
+def crash_log(store):
+    """Chyby zapisuje do pady.log ve složce s daty. Bez vlastního excepthook by Qt po chybě v obsluze tlačítka ukončilo celý program."""
+    import faulthandler
+    import time
+    import traceback
+    try:
+        p = os.path.join(store.data_dir(), "pady.log")
+        f = open(p, "a" if os.path.exists(p) and os.path.getsize(p) < 200_000 else "w", encoding="utf-8", buffering=1)
+    except OSError:
+        return None
+    f.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} AudioForge {VERSION}, Python {sys.version.split()[0]}, {sys.platform}\n")
+    faulthandler.enable(f)
+
+    def hook(t, e, tb):
+        try:
+            f.write("".join(traceback.format_exception(t, e, tb)))
+        except (OSError, ValueError):
+            pass
+        if sys.stderr:
+            sys.__excepthook__(t, e, tb)
+    sys.excepthook = hook
+    return f
+
+
 def main():
     ap = argparse.ArgumentParser(prog="audioforge", description="AudioForge – přehrávač hudby a rádií")
     ap.add_argument("paths", nargs="*", help="soubory, složky, playlisty nebo adresy")
@@ -39,6 +63,7 @@ def main():
     from audioforge_app import i18n, store
     i18n.set_language(i18n.detect(store.get("lang")))
     paths = [p if "://" in p else os.path.abspath(p) for p in a.paths]
+    log = crash_log(store)          # noqa: F841 – soubor musí zůstat otevřený
     from audioforge_app.ui import main as gui
     r = gui(mode, paths, a.selftest)
     for t in threading.enumerate():         # ukládání nahrávek z rádia

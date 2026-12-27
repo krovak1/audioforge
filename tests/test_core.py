@@ -1,5 +1,6 @@
 from common import TMP, tone, run
 import os
+import sys
 import time
 from audioforge_app import dsp, lastfm, library, playlistio, store, tags
 import numpy as np
@@ -8,6 +9,57 @@ PNG = (b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15
        b"\0\x05\xfe\x02\xfe\xa75\x81\x84\0\0\0\0IEND\xaeB`\x82")
 V = {"title": "Žluťoučký kůň", "artist": "Škvor", "album": "Příliš", "albumartist": "Různí", "year": "2024",
      "genre": "Rock", "trackno": "3", "discno": "1"}
+
+def test_keyring():
+    """Klíčenka v odděleném procesu: víc vláken, jeden dotaz, čekání na odemčení a odmítnutí."""
+    import threading
+    from audioforge_app import store
+    if store.WIN:
+        return
+    d = os.path.join(TMP, "falesna")
+    os.makedirs(d)
+    with open(os.path.join(d, "keyring.py"), "w", encoding="utf-8") as f:
+        f.write("""import os
+D = os.path.dirname(__file__)
+def _n():
+    with open(D + "/volani", "a") as f:
+        f.write("x")
+    return os.path.getsize(D + "/volani")
+def get_password(s, n):
+    k = _n()
+    if n == "ne":
+        raise RuntimeError("Failed to unlock the keyring!")
+    if k == 1:
+        raise RuntimeError("org.freedesktop.DBus.Error.NoReply: zamčeno")
+    return s + n + "ž"
+def set_password(s, n, v): _n()
+def delete_password(s, n): _n()
+""")
+    old, env = sys.modules.pop("keyring", 0), os.environ.get("PYTHONPATH")
+    sys.path.insert(0, d)
+    os.environ["PYTHONPATH"] = d
+
+    def calls():
+        return os.path.getsize(os.path.join(d, "volani"))
+    try:
+        got = []
+        ts = [threading.Thread(target=lambda: got.append(store.get_secret("a"))) for _i in range(6)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        assert got == ["audioforgeaž"] * 6 and calls() == 2, (got, calls())      # poprvé zamčeno, pak jediný dotaz pro všechny
+        assert store.set_secret("b", "tajné") == "keyring" and store.get_secret("b") == "tajné" and calls() == 3
+        store.del_secret("b")
+        assert calls() == 4
+        assert store.get_secret("ne") == store.get_secret("ne") == "" and calls() == 5     # odmítnuto: neptá se pořád dokola
+        assert "keyring" not in sys.modules
+    finally:
+        store._refused[0] = None
+        store._known.clear()
+        sys.path.remove(d)
+        os.environ.pop("PYTHONPATH") if env is None else os.environ.__setitem__("PYTHONPATH", env)
+        if old != 0:
+            sys.modules["keyring"] = old
+
 
 def test_tags_roundtrip():
     for ext in ("mp3", "flac", "ogg", "opus", "m4a", "wav", "wv"):
